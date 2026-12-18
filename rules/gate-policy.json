@@ -1,0 +1,34 @@
+{
+  "$comment": "How tooling/scripts/gate.mjs handles failures. A human owns this file (it is in rules/protected.json). maxAttempts: consecutive code failures of one gate before it stops and escalates. sameErrorLimit: consecutive failures with an identical signature (same rule ids at the same places) before it stops early, since the last edit changed nothing. maxInfraRetries: consecutive environment failures (Docker, database, network) before it stops; these never count as code attempts. infraPatterns: output that marks a failure as environmental, including a wrong tool version: an agent told to fix that in code tends to downgrade the project (go.mod, a pin) to match the tool. Missing Node type definitions (TS2591, common after a TypeScript upgrade changes the default `types`) are infra too: the type-aware linter then reports every Node value as unresolved, and an agent would 'fix' thousands of findings in code. A missing test report (BE-026) means the tests didn't run, not that a test was removed.",
+  "maxAttempts": 5,
+  "sameErrorLimit": 2,
+  "maxInfraRetries": 2,
+  "gates": {
+    "check": "make check",
+    "verify-fast": "make verify-fast",
+    "verify": "make verify",
+    "test-db": "make test-db"
+  },
+  "infraPatterns": [
+    "Cannot connect to the Docker daemon",
+    "docker: Error response from daemon",
+    "port is already allocated",
+    "could not start Postgres",
+    "connection refused",
+    "ECONNREFUSED",
+    "Could not resolve host",
+    "network is unreachable",
+    "TLS handshake timeout",
+    "No space left on device",
+    "can't load config",
+    "is lower than the targeted Go version",
+    "command not found",
+    "toolchain: ",
+    "Unsupported class file major version",
+    "requires a newer version of Node",
+    "EBADENGINE",
+    "Do you need to install type definitions for node",
+    "Cannot find type definition file for",
+    "check-tests: no test report for"
+  ]
+}

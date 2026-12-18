@@ -1,0 +1,25 @@
+id: BE-001-ts
+language: TypeScript
+severity: error
+message: "BE-001: a handler never touches the database. Call a service, and keep queries in a repository (see src/orders/orders.controller.ts → orders.service.ts → orders.repository.ts)."
+# Handler files: Nest controllers, Express/Fastify/Koa/Hono routes and handlers.
+# A project whose handlers live elsewhere sets layers.handlers in project.json;
+# style check then uses those globs instead (metadata.layer).
+metadata:
+  layer: handlers
+files:
+  - "**/*.controller.ts"
+  - "**/*.routes.ts"
+  - "**/*.router.ts"
+  - "**/*.handler.ts"
+  - "**/routes/**/*.ts"
+  - "**/handlers/**/*.ts"
+  - "**/controllers/**/*.ts"
+rule:
+  kind: import_statement
+  # A type-only import pulls no database code in.
+  not:
+    regex: "^import\\s+type\\b"
+  has:
+    field: source
+    regex: "^[\"'](pg|pg-promise|postgres|mysql2(/.*)?|better-sqlite3|typeorm|@prisma/client|knex|kysely|sequelize|@mikro-orm/.+|mongoose|drizzle-orm(/.*)?|slonik|objection|[^\"']*\\.repository(\\.js)?)[\"']$"

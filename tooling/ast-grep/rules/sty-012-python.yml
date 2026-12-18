@@ -1,0 +1,9 @@
+id: STY-012-python
+language: Python
+severity: error
+message: "STY-012: a conditional expression inside another is hard to read. Use an if statement, or give each branch its own function."
+rule:
+  kind: conditional_expression
+  has:
+    kind: conditional_expression
+    stopBy: end

@@ -1,0 +1,7 @@
+{
+  "$comment": "Rule levels for verify's proof that the switch works, applied to contracts/api/fixtures/openapi.yaml: BE-008 off, BE-016 warn, BE-018 off but expired, BE-019 turned down with no reason.",
+  "BE-008": { "level": "off", "reason": "No list operation is public yet.", "until": "2999-12-31" },
+  "BE-016": { "level": "warn", "reason": "Paging lands with the public API." },
+  "BE-018": { "level": "off", "reason": "Owner scope comes with accounts.", "until": "2000-01-01" },
+  "BE-019": { "level": "warn" }
+}

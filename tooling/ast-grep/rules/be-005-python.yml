@@ -1,0 +1,21 @@
+id: BE-005-python
+language: Python
+severity: error
+message: "BE-005: don't send exception text to the client. Log it, then raise HTTPException with a fixed public detail (see app/api/orders.py → get_order)."
+files:
+  - "**/api/**"
+rule:
+  kind: call
+  has:
+    field: function
+    regex: "^(HTTPException|JSONResponse)$"
+  all:
+    - has:
+        field: arguments
+        has:
+          stopBy: end
+          any:
+            - pattern: str($E)
+            - pattern: repr($E)
+            - kind: attribute
+              regex: "\\.(args|message)$"

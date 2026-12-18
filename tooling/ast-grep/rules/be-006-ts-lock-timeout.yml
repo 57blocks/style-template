@@ -1,0 +1,15 @@
+id: BE-006-ts-lock-timeout
+language: TypeScript
+severity: error
+message: "BE-006: a migration sets lock_timeout first (await sql`SET lock_timeout = '5s'`.execute(db)), so a DDL lock it can't get fails fast instead of queueing every query behind it."
+files:
+  - "**/migrations/**"
+rule:
+  kind: function_declaration
+  has:
+    field: name
+    regex: "^up$"
+  not:
+    has:
+      stopBy: end
+      regex: "lock_timeout"

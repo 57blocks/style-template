@@ -1,0 +1,21 @@
+id: BE-005-go
+language: Go
+severity: error
+message: "BE-005: don't send err.Error() to the client. Log the error, then answer with a fixed public message (see internal/http/order_handler.go → Get)."
+files:
+  - "**/internal/http/**"
+  - "**/fixtures/violations/http/**"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: "^\\w+\\.(JSON|IndentedJSON|String|AbortWithStatusJSON|AbortWithError)$"
+  all:
+    - has:
+        field: arguments
+        has:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            regex: "\\.Error$"

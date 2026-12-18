@@ -1,0 +1,42 @@
+id: STY-007-ts
+language: TypeScript
+severity: error
+message: "STY-007: read environment variables only in the config module. Add a field there and pass the value in. Example: src/config.ts → loadConfig. To tell tests apart, don't read NODE_ENV: split createApp (src/app.ts) from the entrypoint (src/main.ts), let the caller pass the logger, and have tests build the app instead of importing main."
+rule:
+  any:
+    - pattern: process.env.$KEY
+    - pattern: process.env[$KEY]
+  # `// STY-007: <reason>` right above the statement, field or decorator: a
+  # person checked that the config module can't be used here (a decorator
+  # argument is evaluated at module load, before dependency injection exists).
+  not:
+    inside:
+      stopBy: end
+      any:
+        - kind: expression_statement
+        - kind: lexical_declaration
+        - kind: return_statement
+        - kind: decorator
+        - kind: public_field_definition
+      follows:
+        stopBy:
+          not:
+            kind: comment
+        kind: comment
+        regex: "STY-007:\\s*\\S"
+ignores:
+  # The config module, however a project names it.
+  - "**/config/**"
+  - "**/config.*"
+  - "**/*.config.*"
+  - "**/env.*"
+  - "**/*-env.*"
+  - "**/*.env.*"
+  # Tests may read their database URL from the environment.
+  - "**/*_test.go"
+  - "**/tests/**"
+  - "**/test/**"
+  - "**/*.test.ts"
+  - "**/*-test.ts"
+  - "**/*.spec.ts"
+  - "**/src/test/**"

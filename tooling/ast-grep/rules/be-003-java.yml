@@ -1,0 +1,9 @@
+id: BE-003-java
+language: Java
+severity: error
+message: "BE-003: outbound HTTP needs timeouts. Use HttpClients.restClient(baseUrl, connectTimeout, readTimeout) from com.example.platform."
+rule:
+  any:
+    - pattern: new RestTemplate()
+    - pattern: RestClient.create($$$)
+    - pattern: HttpClient.newHttpClient()

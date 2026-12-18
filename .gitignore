@@ -1,0 +1,16 @@
+# Dependencies and tool caches, wherever a stack lives.
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.gradle/
+.kotlin/
+# Generated code (the Prisma client for the query counter's test).
+stacks/ts/test/prisma/generated/
+# Build output.
+stacks/jvm/build/
+dist/
+dist-test/
+# Gate state (tooling/scripts/gate.mjs).
+.gates/

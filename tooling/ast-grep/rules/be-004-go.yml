@@ -1,0 +1,19 @@
+id: BE-004-go
+language: Go
+severity: error
+message: "BE-004: never log credentials or secrets. Drop the field, or log a non-secret identifier (user id, key id) instead."
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: "\\.(Debug|Info|Warn|Error)(Context)?$"
+  all:
+    - has:
+        field: arguments
+        has:
+          stopBy: end
+          any:
+            - kind: interpreted_string_literal
+              regex: "^\"(?i:password|passwd|secret|token|api_?key|authorization|card_?number)\"$"
+            - kind: identifier
+              regex: "^(?i:password|passwd|secret|token|apiKey|cardNumber)$"

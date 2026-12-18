@@ -1,0 +1,80 @@
+# Operations with no BE-008/BE-009 test in any stack, on purpose.
+# A `# expect: XXX` comment applies to the next line.
+openapi: 3.1.0
+info:
+  title: Orders (fixture)
+  version: 1.0.0
+paths:
+  /customers:
+    get:
+      # expect: BE-008, BE-016
+      operationId: listCustomers
+      x-list: true
+      responses:
+        "200": { description: A page of customers }
+  /customers/{id}:
+    get:
+      # expect: BE-017, BE-018, BE-019, BE-020
+      operationId: getCustomer
+      x-owner-scoped: true
+      x-row-scope: region
+      security: []
+      responses:
+        "200": { description: A customer }
+  /orders/{id}:
+    delete:
+      # expect: BE-009, BE-010, BE-011, BE-012, BE-013, BE-014
+      operationId: cancelOrder
+      responses:
+        "204": { description: Cancelled }
+  /things/{id}:
+    post:
+      # expect: BE-021, BE-022, BE-023, BE-024
+      operationId: createThing
+      x-roles: []
+      x-idempotency: natural
+      x-write-scope: { attribute: region }
+      x-tree: things
+      responses:
+        "201": { description: Created }
+  /thing-roots/{id}:
+    put:
+      # expect: BE-021
+      operationId: putThingRoot
+      security: [{ caller: [] }]
+      x-roles: [thing-root-admin]
+      x-idempotency: natural
+      x-tree: { table: things, roots: true }
+      responses:
+        "201": { description: Created }
+  /things:
+    get:
+      # expect: BE-008, BE-016, BE-025
+      operationId: searchThings
+      security: [{ caller: [] }]
+      x-roles: []
+      x-list: true
+      parameters:
+        - { name: q, in: query, x-filter: search, schema: { type: string, maxLength: 30 } }
+      responses:
+        "200": { description: Matching things }
+  /payments:
+    post:
+      # expect: BE-023
+      operationId: recordThingPayment
+      security: [{ caller: [] }]
+      x-roles: [payment-processor]
+      x-idempotency: natural
+      x-natural-key: reference
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                reference: { type: string }
+                amount: { type: integer }
+      responses:
+        "201": { description: Recorded }

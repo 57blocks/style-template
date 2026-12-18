@@ -1,0 +1,12 @@
+id: STY-006-kotlin
+language: Kotlin
+severity: error
+message: "STY-006: log with the logger, never print. Use log.info { \"msg $v\" }."
+# detekt's ForbiddenMethodCall needs type resolution (detektMain with a classpath)
+# to see println; this syntactic rule works on plain sources.
+rule:
+  kind: call_expression
+  has:
+    kind: simple_identifier
+    regex: "^(println|print)$"
+    nthChild: 1

@@ -1,0 +1,17 @@
+id: BE-005-java
+language: Java
+severity: error
+message: "BE-005: don't send exception text to the client. Log it, then return a fixed public ErrorBody (see order/web/OrderController.java → notFound)."
+files:
+  - "**/web/**"
+rule:
+  kind: method_invocation
+  has:
+    field: name
+    regex: "^(getMessage|getLocalizedMessage|toString)$"
+  inside:
+    stopBy: end
+    kind: method_invocation
+    has:
+      field: name
+      regex: "^(body|ok|of|status)$"

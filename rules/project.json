@@ -1,0 +1,37 @@
+{
+  "$comment": "Where this project keeps what the rule tooling checks. Written by tooling/scripts/init.mjs; edit when the layout changes. stacks: the stacks present (go, python, ts, jvm). sources: each stack's code for ast-grep. tests: each stack's contract tests for the spec lint ({} checks the spec alone). testReports: where each stack's test run leaves its report (JUnit XML file or directory, or a go test -json file), which BE-026 compares with the tests lock. spec, migrations, jobs: null when the project has none. jobsCode: where job modules live (BE-015). layers (optional): where a layer lives, for rules scoped to it; layers.handlers lists the handler files BE-001 and BE-005 check, when they are not Nest controllers or routes/, handlers/, controllers/ directories or *.routes.ts, *.router.ts, *.handler.ts files. template: true only in the template itself, whose `make verify` needs every stack.",
+  "template": true,
+  "stacks": [
+    "go",
+    "python",
+    "ts",
+    "jvm"
+  ],
+  "sources": {
+    "go": "stacks/go/internal",
+    "python": "stacks/python/app",
+    "ts": "stacks/ts/src",
+    "jvm": "stacks/jvm/src"
+  },
+  "tests": {
+    "go": "stacks/go/internal",
+    "python": "stacks/python/tests",
+    "ts": "stacks/ts/test",
+    "jvm": "stacks/jvm/src/test/java"
+  },
+  "testReports": {
+    "go": ".gates/reports/go.jsonl",
+    "python": ".gates/reports/python.xml",
+    "ts": ".gates/reports/ts.xml",
+    "jvm": "stacks/jvm/build/test-results/test"
+  },
+  "spec": "contracts/api/openapi.yaml",
+  "migrations": "contracts/db/migrations",
+  "jobs": "contracts/deploy/jobs.yaml",
+  "jobsCode": [
+    "stacks/go/internal/jobs",
+    "stacks/python/app/jobs",
+    "stacks/ts/src/jobs",
+    "stacks/jvm/src/main/java/com/example/jobs"
+  ]
+}

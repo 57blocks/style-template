@@ -1,0 +1,39 @@
+{
+  "name": "styletemplate-ts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "fmt": "prettier --write src",
+    "lint": "prettier --check src && tsc --noEmit && eslint src",
+    "test:db": "tsc -p tsconfig.test.json && node --test --test-concurrency=1 dist-test/test/*.test.js",
+    "build": "tsc -p tsconfig.build.json",
+    "generate": "PRISMA_HIDE_UPDATE_MESSAGE=1 prisma generate --schema test/prisma/schema.prisma"
+  },
+  "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
+    "@nestjs/testing": "12.6.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@types/express": "5.0.6",
+    "@types/node": "^22.20.8",
+    "@types/pg": "8.23.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-simple-import-sort": "14.0.0",
+    "express": "5.3.0",
+    "fastify": "5.12.10",
+    "kysely": "0.29.9",
+    "prettier": "3.10.3",
+    "prisma": "7.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "yaml": "2.9.1"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "pg": "8.23.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  }
+}

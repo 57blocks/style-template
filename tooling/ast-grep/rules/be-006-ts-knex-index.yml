@@ -1,0 +1,13 @@
+id: BE-006-ts-knex-index
+language: TypeScript
+severity: error
+message: "BE-006: building an index on an existing table blocks writes until it is done. In a Knex migration with `export const config = { transaction: false }`, run knex.raw(\"CREATE INDEX CONCURRENTLY IF NOT EXISTS ...\") instead of table.index()."
+files:
+  - "**/migrations/**"
+rule:
+  any:
+    - pattern: $T.index($$$)
+    - pattern: $T.unique($$$)
+  inside:
+    stopBy: end
+    pattern: $S.alterTable($$$)

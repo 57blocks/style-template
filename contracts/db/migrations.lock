@@ -1,0 +1,13 @@
+{
+  "V1__create_orders.sql": "2fd149ec1f9e3ad86ce672f148339f941b7cfbd7cf05d572f687b160267ac18c",
+  "V2__add_customer_to_orders.sql": "3161069884696e74d5a51bc8c65f3fe31d0b3932f625f64ab69038a83073ad3b",
+  "V3__create_order_items.sql": "18deb611a53a8907750c16cdb3d6f8f5e24722e0f8f2de181528d4e90f6f25af",
+  "V4__add_idempotency_key_to_orders.sql": "c31fde3cf8cbb0be8ca3ba17ccfd3f626aca474efbc008bda4d9cb7a4813da2e",
+  "V5__add_idempotency_fingerprint_to_orders.sql": "3853e49e43442d849ce79496af0762ef192311b00a8210e94f19bb2cafe71010",
+  "V6__scope_and_expire_idempotency_keys.sql": "efdb24ed5a50a89a3e7fe5532aa2a58882e18cb6010f16d11af0985fe9121558",
+  "V7__add_owner_to_orders.sql": "4d1512df0998786882d31e22f5179a224905974e026443d8dbdef77a8b3638bd",
+  "V8__add_region_to_orders.sql": "ddf53abb7f4d4f3f38a2341704469bea75a7e7dae9e1d59e8e549934d6b327a8",
+  "V9__create_region_tree.sql": "5eb963bcb494f07d1ebcd1be293780c4470b7488de8f84defe9a5990c5be2995",
+  "V10__add_orders_region_fk.sql": "dcc91d40fe91e2df77dfff81522988ed35ce7e2df76ef905cec8ec5d556d6103",
+  "V11__validate_orders_region_fk.sql": "0caeb9729e9ffa6d33021711a0a8be25144f8aa25fd495cb599ffc0186a7454a"
+}

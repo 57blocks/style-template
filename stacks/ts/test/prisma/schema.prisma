@@ -1,0 +1,30 @@
+// The orders tables (contracts/db/migrations) for the Prisma query counter's
+// test. `prisma generate` writes the client to ./generated (gitignored).
+generator client {
+  provider     = "prisma-client"
+  output       = "./generated"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Order {
+  id      BigInt      @id @default(autoincrement())
+  status  String
+  ownerId String?     @map("owner_id")
+  items   OrderItem[]
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id       BigInt @id @default(autoincrement())
+  orderId  BigInt @map("order_id")
+  sku      String
+  quantity BigInt
+  order    Order  @relation(fields: [orderId], references: [id])
+
+  @@map("order_items")
+}

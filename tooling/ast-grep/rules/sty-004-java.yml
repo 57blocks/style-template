@@ -1,0 +1,29 @@
+id: STY-004-java
+language: Java
+severity: error
+message: "STY-004: a @SuppressWarnings needs a reason. Put `// STY-004: <why>` on the line above it (or above the declaration it annotates), or fix the code instead."
+# A comment above the declaration is the annotation's sibling only for a
+# local variable; on a method, class, field or constructor the annotation sits
+# inside `modifiers`, and the comment precedes the whole declaration. Both
+# places count. stacks/jvm/src has a reasoned suppression, so verify proves this escape
+# works (golden code must stay clean); the fixture proves the rule fires.
+rule:
+  any:
+    - pattern: "@SuppressWarnings($$$)"
+    - pattern: "@SuppressWarnings"
+  not:
+    any:
+      - follows:
+          kind: line_comment
+          regex: "STY-004:"
+      - inside:
+          kind: modifiers
+          inside:
+            any:
+              - kind: method_declaration
+              - kind: class_declaration
+              - kind: field_declaration
+              - kind: constructor_declaration
+            follows:
+              kind: line_comment
+              regex: "STY-004:"

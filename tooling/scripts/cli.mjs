@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// style: the template's checks, run for the project (lib/context.mjs finds it).
+//
+//   style check                  every check below; fails if any fails
+//   style sg|sql|migrations|api|jobs [args]
+//                                one check: ast-grep rules, squawk on unlocked
+//                                migrations, the migration lock (BE-007), the
+//                                spec lint, the jobs check
+//   style lock                   record newly merged migrations (CI on the default branch)
+//   style tests [--update]       BE-026: the last test run against the tests lock;
+//                                --update records the tests that ran (CI on the default branch)
+//   style review [--base=<ref>]  a brief for the REV-xxx review rules (rules/REVIEW.md),
+//                                to hand to a reviewer with a fresh context
+//   style gate <name>            a gate with bounded retries, for agents
+//   style level [<ids> <level>]  list rule levels, or set them (level.mjs)
+//   style init <dir> [options]   set a project up (see init.mjs)
+//   style upgrade [<version>]    move to the newest (or that) release, install it,
+//                                and bring the project up to it (upgrade.mjs)
+//   style hook                   the protect hook (.claude/settings.json runs it)
+//   style rules [<id> ...]       one rule's text and why (rules.mjs); no id: where the rule texts are
+
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+
+import { PKG, PROJECT } from "./lib/context.mjs";
+import { formatGrouped, linesFormat } from "./lib/format.mjs";
+import { loadLevels, untilOf } from "./lib/levels.mjs";
+
+const CHECKS = { sg: "check-sg", sql: "check-sql", migrations: "check-migrations", api: "check-api-tests", jobs: "check-jobs" };
+const [cmd, ...rest] = process.argv.slice(2);
+const script = (name) => path.join(PKG, "tooling/scripts", `${name}.mjs`);
+const run = (name, args) => spawnSync(process.execPath, [script(name), ...args], { stdio: "inherit", env: { ...process.env, STYLE_PROJECT: PROJECT.root } }).status ?? 2;
+
+let status;
+if (cmd === "check" && (linesFormat(rest) || rest.includes("--json"))) {
+  status = 0;
+  for (const name of Object.values(CHECKS)) status = Math.max(status, run(name, rest));
+} else if (cmd === "check") status = checkGrouped(); else if (CHECKS[cmd]) status = run(CHECKS[cmd], rest);
+else if (cmd === "lock") status = run("check-migrations", ["--update", ...rest]);
+else if (cmd === "tests") status = run("check-tests", rest);
+else if (cmd === "review") status = run("review", rest);
+else if (cmd === "gate") status = run("gate", rest);
+else if (cmd === "level") status = run("level", rest);
+else if (cmd === "init") status = run("init", rest);
+else if (cmd === "upgrade") status = run("upgrade", rest);
+else if (cmd === "hook") status = run("protect-hook", rest);
+else if (cmd === "rules") status = run("rules", rest); else {
+  console.error("usage: style <check|sg|sql|migrations|api|jobs|lock|tests|review|gate|level|init|upgrade|hook|rules> [args]");
+  status = 2;
+}
+process.exit(status);
+
+// Every check, its findings collected and shown once, grouped by rule. A check
+// with nothing to look at (no spec, no jobs file) goes in one "Skipped" line;
+// anything else a check says on stderr (a missing tool) is passed through.
+function checkGrouped() {
+  const findings = [];
+  const skipped = [];
+  let worst = 0;
+  for (const name of Object.values(CHECKS)) {
+    const r = spawnSync(process.execPath, [script(name), "--json", ...rest], { encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, STYLE_PROJECT: PROJECT.root } });
+    for (const line of (r.stderr ?? "").split("\n").filter(Boolean)) {
+      const m = line.match(/^check-[\w-]+: (.*?);? nothing to check\.?$/);
+      if (m) skipped.push(m[1]);
+      else console.error(line);
+    }
+    try {
+      findings.push(...JSON.parse(r.stdout || "[]"));
+    } catch {
+      process.stdout.write(r.stdout);
+    }
+    if ((r.status ?? 2) > 1) worst = 2;
+  }
+  console.error(formatGrouped(findings, { until: untilOf(loadLevels(rest).levels), skipped }));
+  return Math.max(worst, findings.some((f) => f.level !== "warn") ? 1 : 0);
+}

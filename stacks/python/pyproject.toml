@@ -1,0 +1,74 @@
+[project]
+name = "styletemplate"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.168.1",
+  "httpx==0.29.0",
+  "pydantic==2.14.4",
+  "sqlalchemy[asyncio]==2.1.10",
+  "asyncpg==0.32.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "pytest-asyncio==1.5.0", "pyyaml==6.0.5"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv]
+package = false
+
+# Ruff is both formatter (STY-001) and linter. Rule ids in messages map to rules/rules.json.
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+  "E", "F", "B", "UP", "SIM", "RUF",
+  "I",       # STY-002 import order
+  "N",       # STY-003 naming
+  "PGH004",  # STY-004 blanket `# noqa`
+  "RUF100",  # STY-004 unused `# noqa`
+  "S110",    # STY-005 try/except/pass
+  "BLE001",  # STY-005 blind except, STY-015 catch a specific exception
+  "E722",    # STY-015 bare except (in "E" too; named here for the rule map)
+  "T20",     # STY-006 print
+  "C901",    # STY-008 complexity
+  "ANN401",  # STY-009 typing.Any
+  "PLR2004", # STY-013 magic value in a comparison
+  "S608",    # BE-002 SQL built from strings
+  "S113",    # BE-003 requests/httpx call without timeout
+]
+# SIM105 suggests contextlib.suppress(Exception), which swallows errors the
+# same way S110 forbids. An agent that follows it trades one finding for none.
+ignore = ["SIM105"]
+external = ["STY"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+# BE-001: routers never touch the database. import-linter checks the import
+# graph, so an indirect import through another module counts too.
+[tool.importlinter]
+root_packages = ["app", "fixtures"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "BE-001"
+name = "BE-001 routers call services, never repositories or the database driver"
+type = "forbidden"
+source_modules = ["app.api"]
+forbidden_modules = ["app.repositories", "sqlalchemy", "psycopg", "asyncpg"]
+allow_indirect_imports = true
+
+# The same contract over the deliberate violations; only `make verify` runs it.
+[[tool.importlinter.contracts]]
+id = "BE-001-fixtures"
+name = "BE-001 (fixtures)"
+type = "forbidden"
+source_modules = ["fixtures.violations.api"]
+forbidden_modules = ["app.repositories", "sqlalchemy", "psycopg", "asyncpg"]
+allow_indirect_imports = true

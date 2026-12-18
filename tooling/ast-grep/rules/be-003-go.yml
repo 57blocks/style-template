@@ -1,0 +1,18 @@
+id: BE-003-go
+language: Go
+severity: error
+message: "BE-003: outbound HTTP needs a timeout. Use httpx.NewClient(timeout) from internal/platform/httpx, never http.Get/Post, http.DefaultClient or a bare http.Client{}."
+rule:
+  any:
+    - kind: call_expression
+      has:
+        field: function
+        regex: "^http\\.(Get|Post|Head|PostForm)$"
+    - kind: selector_expression
+      regex: "^http\\.DefaultClient$"
+    - kind: composite_literal
+      has:
+        field: type
+        regex: "^http\\.Client$"
+      not:
+        regex: "Timeout\\s*:"

@@ -1,0 +1,78 @@
+# golangci-lint v2. Rule ids in messages map to rules/rules.json.
+version: "2"
+
+formatters:
+  enable:
+    - gofumpt   # STY-001
+    - gci       # STY-002 (import groups: std, third-party, local)
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - revive      # STY-003 naming, STY-009 use-any
+    - nolintlint  # STY-004
+    - forbidigo   # STY-006
+    - gocognit    # STY-008
+    - errorlint
+    - wrapcheck
+    - depguard    # BE-001 layering
+    - gosec       # BE-002 SQL built from strings (G201/G202)
+    - noctx       # outbound HTTP without a context
+    - mnd         # STY-013 magic numbers
+    - exhaustive  # STY-014 a switch over an enum covers every value
+  settings:
+    depguard:
+      rules:
+        handlers:
+          files:
+            - "**/internal/http/**"
+            - "**/fixtures/violations/http/**"
+            # Tests wire every layer together, like main does; layering applies to the handlers.
+            - "!$test"
+          deny:
+            - pkg: database/sql
+              desc: "BE-001: handlers call services, never the database. Move the query into internal/repository and call it through a service."
+            - pkg: github.com/jackc/pgx
+              desc: "BE-001: handlers call services, never the database."
+            - pkg: example.com/styletemplate/internal/repository
+              desc: "BE-001: handlers call services, never repositories. Add a service method and depend on its interface."
+    gosec:
+      includes: [G201, G202, G402, G404, G501]
+    errcheck:
+      check-blank: true # `_ = f()` also counts as dropping the error (STY-005)
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+    forbidigo:
+      forbid:
+        - pattern: ^(fmt\.Print.*|print|println)$
+          msg: "STY-006: log with slog (log.InfoContext(ctx, \"msg\", \"key\", v)), never print."
+    gocognit:
+      min-complexity: 10
+    revive:
+      rules:
+        - name: var-naming
+        - name: use-any
+        - name: exported
+    mnd:
+      # 0 and 1 are arithmetic; time.Duration multipliers (24 * time.Hour) name their unit.
+      ignored-functions: ["^time\\."]
+    exhaustive:
+      default-signifies-exhaustive: true
+  exclusions:
+    presets: [] # keep every finding; no silent default exclusions
+    rules:
+      # Tests and their contract helpers spell out the values they check
+      # (sizes, counts, status codes), like the TS and Python test configs.
+      - path: (_test\.go|/ordertest/)
+        linters: [mnd]
+
+issues:
+  uniq-by-line: false # report every rule on a line, so one finding can't hide another

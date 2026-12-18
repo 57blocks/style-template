@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="skipped test" time="0.000041" classname="test" file="stacks/ts/dist-test/test/orders.test.js">
+		<skipped type="todo" message="true"/>
+	</testcase>
+	<testsuite name="orders" time="0.000670" disabled="0" errors="0" tests="2" failures="0" skipped="0">
+		<testcase name="creates an order" time="0.000472" classname="orders" file="stacks/ts/dist-test/test/orders.test.js"/>
+		<testcase name="lists &quot;open&quot; orders" time="0.000068" classname="orders" file="stacks/ts/dist-test/test/orders.test.js"/>
+	</testsuite>
+</testsuites>

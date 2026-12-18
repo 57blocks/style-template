@@ -1,0 +1,19 @@
+# Scheduled jobs. The scheduler (cron, a Kubernetes CronJob: see
+# tooling/scripts/render-cronjobs.mjs) runs each job's command on its schedule; every
+# stack has a run-once entrypoint for it. tooling/scripts/check-jobs.mjs (BE-015) checks
+# this file against the API spec and the code.
+jobs:
+  - name: expire-idempotency-keys
+    # The x-idempotency-ttl this job enforces (BE-014).
+    enforces: createOrder
+    # Hourly at :17. It must run at least every TTL/2, so a key is released
+    # between one and one and a half TTLs after it was created.
+    schedule: "17 * * * *"
+    # Postgres advisory lock id. Every instance's run takes it first and skips
+    # when another holds it, so runs never overlap (BE-015). Shared by all stacks.
+    lockId: 4815162342
+    entrypoints:
+      go: { file: stacks/go/cmd/expire-idempotency-keys/main.go, run: "go run ./cmd/expire-idempotency-keys", dir: stacks/go }
+      python: { file: stacks/python/app/jobs/expire_idempotency_keys.py, run: "uv run -q python -m app.jobs.expire_idempotency_keys", dir: stacks/python }
+      ts: { file: stacks/ts/src/jobs/expire-idempotency-keys.ts, run: "node dist/src/jobs/expire-idempotency-keys.js", dir: stacks/ts }
+      java: { file: stacks/jvm/src/main/java/com/example/jobs/ExpireIdempotencyKeys.java, run: "gradle -q runExpireIdempotencyKeys", dir: stacks/jvm }

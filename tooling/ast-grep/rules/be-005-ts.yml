@@ -1,0 +1,29 @@
+id: BE-005-ts
+language: TypeScript
+severity: error
+message: "BE-005: don't send an error's message to the client. Log the error, then throw an HttpException with a fixed public message (see src/orders/orders.controller.ts → get)."
+# Handler files, as for BE-001 (metadata.layer; layers.handlers in project.json).
+metadata:
+  layer: handlers
+files:
+  - "**/*.controller.ts"
+  - "**/*.routes.ts"
+  - "**/*.router.ts"
+  - "**/*.handler.ts"
+  - "**/routes/**/*.ts"
+  - "**/handlers/**/*.ts"
+  - "**/controllers/**/*.ts"
+rule:
+  kind: new_expression
+  has:
+    field: constructor
+    regex: "(Exception|HttpException)$"
+  all:
+    - has:
+        field: arguments
+        has:
+          stopBy: end
+          kind: member_expression
+          has:
+            field: property
+            regex: "^(message|stack)$"

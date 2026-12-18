@@ -1,0 +1,21 @@
+# Only overrides of detekt's default config (buildUponDefaultConfig = true).
+complexity:
+  CyclomaticComplexMethod:   # STY-008
+    active: true
+    threshold: 10
+exceptions:
+  SwallowedException:        # STY-005
+    active: true
+empty-blocks:
+  EmptyCatchBlock:           # STY-005
+    active: true
+    allowedExceptionNameRegex: "^$"
+style:
+  WildcardImport:            # STY-002
+    active: true
+    excludeImports: []
+# MagicNumber (STY-013) and TooGenericExceptionCaught (STY-015) are on in
+# detekt's default config; they are named here for the rule map.
+naming:
+  FunctionNaming:            # STY-003
+    active: true

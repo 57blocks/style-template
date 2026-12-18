@@ -1,0 +1,941 @@
+{
+  "$comment": "The machine-readable rule catalog. Every lint finding is mapped back to a rule id (STY-xxx language style, BE-xxx backend) through `native`. tooling/scripts/verify.mjs fails if a rule mapped for a language has no `expect:` fixture line in that language, or if an expected finding does not fire. REV-xxx rules have enforcement \"review\" and no native rule: they are checked by a reviewer with `style review` (rules/REVIEW.md), not by a tool.",
+  "rules": {
+    "STY-001": {
+      "title": "Code is formatted by the language's formatter",
+      "native": {
+        "go": [
+          "gofumpt"
+        ],
+        "ts": [
+          "prettier"
+        ],
+        "python": [
+          "ruff-format"
+        ],
+        "java": [
+          "spotless"
+        ],
+        "kotlin": [
+          "spotless"
+        ]
+      },
+      "title_zh": "代码由该语言的格式化工具格式化"
+    },
+    "STY-002": {
+      "title": "Imports are sorted; no wildcard imports",
+      "native": {
+        "go": [
+          "gci"
+        ],
+        "ts": [
+          "simple-import-sort/imports"
+        ],
+        "python": [
+          "I001"
+        ],
+        "java": [
+          "AvoidStarImport"
+        ],
+        "kotlin": [
+          "WildcardImport"
+        ]
+      },
+      "title_zh": "import 有序；不使用通配符 import"
+    },
+    "STY-003": {
+      "title": "Naming follows the language convention",
+      "native": {
+        "go": [
+          "revive:var-naming"
+        ],
+        "ts": [
+          "@typescript-eslint/naming-convention"
+        ],
+        "python": [
+          "N802"
+        ],
+        "java": [
+          "MethodName"
+        ],
+        "kotlin": [
+          "FunctionNaming"
+        ]
+      },
+      "title_zh": "命名遵循该语言的惯例"
+    },
+    "STY-004": {
+      "title": "A lint suppression names the rule and gives a reason",
+      "native": {
+        "go": [
+          "nolintlint"
+        ],
+        "ts": [
+          "@eslint-community/eslint-comments/require-description",
+          "@eslint-community/eslint-comments/no-unlimited-disable",
+          "@eslint-community/eslint-comments/disable-enable-pair",
+          "@eslint-community/eslint-comments/no-aggregating-enable",
+          "@eslint-community/eslint-comments/no-duplicate-disable",
+          "@eslint-community/eslint-comments/no-unused-enable",
+          "@typescript-eslint/ban-ts-comment"
+        ],
+        "python": [
+          "PGH004"
+        ],
+        "java": [
+          "STY-004-java"
+        ],
+        "kotlin": [
+          "STY-004-kotlin"
+        ]
+      },
+      "title_zh": "lint 抑制注释写明规则并给出理由"
+    },
+    "STY-005": {
+      "title": "Errors are never silently dropped",
+      "native": {
+        "go": [
+          "errcheck"
+        ],
+        "ts": [
+          "@typescript-eslint/no-floating-promises",
+          "@typescript-eslint/await-thenable",
+          "@typescript-eslint/no-misused-promises",
+          "@typescript-eslint/only-throw-error",
+          "@typescript-eslint/prefer-promise-reject-errors",
+          "@typescript-eslint/return-await",
+          "@typescript-eslint/use-unknown-in-catch-callback-variable"
+        ],
+        "python": [
+          "S110",
+          "BLE001",
+          "STY-005-python"
+        ],
+        "java": [
+          "EmptyCatchBlock"
+        ],
+        "kotlin": [
+          "SwallowedException",
+          "EmptyCatchBlock"
+        ]
+      },
+      "title_zh": "错误从不被静默丢弃"
+    },
+    "STY-006": {
+      "title": "Log with the structured logger, never print",
+      "native": {
+        "go": [
+          "forbidigo"
+        ],
+        "ts": [
+          "no-console"
+        ],
+        "python": [
+          "T201"
+        ],
+        "java": [
+          "STY-006-java"
+        ],
+        "kotlin": [
+          "STY-006-kotlin"
+        ]
+      },
+      "title_zh": "用结构化日志记录，从不 print"
+    },
+    "STY-007": {
+      "title": "Environment variables are read only in the config module",
+      "native": {
+        "go": [
+          "STY-007-go"
+        ],
+        "ts": [
+          "STY-007-ts"
+        ],
+        "python": [
+          "STY-007-python"
+        ],
+        "java": [
+          "STY-007-java"
+        ],
+        "kotlin": [
+          "STY-007-kotlin"
+        ]
+      },
+      "escape": "An environment read the config module can't serve (a decorator argument) may carry `// STY-007: <reason>` right above it (TypeScript). Branching on NODE_ENV is never a reason: split createApp from main instead.",
+      "title_zh": "只在配置模块中读取环境变量",
+      "escape_zh": "配置模块无法提供的环境变量读取（比如装饰器参数）可以在正上方写 `// STY-007: <理由>`（TypeScript）。用 NODE_ENV 判断是否在测试永远不算理由：应该把 createApp 和 main 分开。"
+    },
+    "STY-008": {
+      "title": "Functions stay under the complexity limit (10)",
+      "native": {
+        "go": [
+          "gocognit"
+        ],
+        "ts": [
+          "complexity"
+        ],
+        "python": [
+          "C901"
+        ],
+        "java": [
+          "CyclomaticComplexity"
+        ],
+        "kotlin": [
+          "CyclomaticComplexMethod"
+        ]
+      },
+      "title_zh": "函数复杂度不超过上限（10）"
+    },
+    "STY-009": {
+      "title": "No untyped escape hatches (any / Any / interface{})",
+      "native": {
+        "go": [
+          "revive:use-any"
+        ],
+        "ts": [
+          "@typescript-eslint/no-explicit-any",
+          "@typescript-eslint/no-empty-object-type",
+          "@typescript-eslint/no-invalid-void-type",
+          "@typescript-eslint/no-non-null-asserted-nullish-coalescing",
+          "@typescript-eslint/no-non-null-asserted-optional-chain",
+          "@typescript-eslint/no-non-null-assertion",
+          "@typescript-eslint/no-unnecessary-type-assertion",
+          "@typescript-eslint/no-unsafe-argument",
+          "@typescript-eslint/no-unsafe-assignment",
+          "@typescript-eslint/no-unsafe-call",
+          "@typescript-eslint/no-unsafe-declaration-merging",
+          "@typescript-eslint/no-unsafe-enum-assignment",
+          "@typescript-eslint/no-unsafe-enum-comparison",
+          "@typescript-eslint/no-unsafe-function-type",
+          "@typescript-eslint/no-unsafe-member-access",
+          "@typescript-eslint/no-unsafe-return",
+          "@typescript-eslint/no-unsafe-unary-minus",
+          "@typescript-eslint/no-wrapper-object-types"
+        ],
+        "python": [
+          "ANN401"
+        ]
+      },
+      "title_zh": "不使用无类型的逃生口（any / Any / interface{}）"
+    },
+    "STY-010": {
+      "title": "A TODO names a ticket: TODO(ABC-123)",
+      "native": {
+        "go": [
+          "STY-010-go"
+        ],
+        "ts": [
+          "STY-010-ts"
+        ],
+        "python": [
+          "STY-010-python"
+        ],
+        "java": [
+          "STY-010-java"
+        ],
+        "kotlin": [
+          "STY-010-kotlin"
+        ]
+      },
+      "title_zh": "TODO 要关联工单：TODO(ABC-123)"
+    },
+    "STY-011": {
+      "title": "Code the type checker proves wrong or pointless is not written (typescript-eslint strict-type-checked)",
+      "native": {
+        "ts": [
+          "@typescript-eslint/no-array-constructor",
+          "@typescript-eslint/no-array-delete",
+          "@typescript-eslint/no-base-to-string",
+          "@typescript-eslint/no-confusing-void-expression",
+          "@typescript-eslint/no-deprecated",
+          "@typescript-eslint/no-duplicate-enum-values",
+          "@typescript-eslint/no-duplicate-type-constituents",
+          "@typescript-eslint/no-dynamic-delete",
+          "@typescript-eslint/no-extra-non-null-assertion",
+          "@typescript-eslint/no-extraneous-class",
+          "@typescript-eslint/no-for-in-array",
+          "@typescript-eslint/no-generated-empty-object-type",
+          "@typescript-eslint/no-implied-eval",
+          "@typescript-eslint/no-meaningless-void-operator",
+          "@typescript-eslint/no-misused-new",
+          "@typescript-eslint/no-misused-spread",
+          "@typescript-eslint/no-mixed-enums",
+          "@typescript-eslint/no-namespace",
+          "@typescript-eslint/no-redundant-type-constituents",
+          "@typescript-eslint/no-require-imports",
+          "@typescript-eslint/no-this-alias",
+          "@typescript-eslint/no-unnecessary-boolean-literal-compare",
+          "@typescript-eslint/no-unnecessary-condition",
+          "@typescript-eslint/no-unnecessary-template-expression",
+          "@typescript-eslint/no-unnecessary-type-arguments",
+          "@typescript-eslint/no-unnecessary-type-constraint",
+          "@typescript-eslint/no-unnecessary-type-conversion",
+          "@typescript-eslint/no-unnecessary-type-parameters",
+          "@typescript-eslint/no-unused-expressions",
+          "@typescript-eslint/no-unused-vars",
+          "@typescript-eslint/no-useless-constructor",
+          "@typescript-eslint/no-useless-default-assignment",
+          "@typescript-eslint/prefer-as-const",
+          "@typescript-eslint/prefer-literal-enum-member",
+          "@typescript-eslint/prefer-namespace-keyword",
+          "@typescript-eslint/prefer-reduce-type-parameter",
+          "@typescript-eslint/prefer-return-this-type",
+          "@typescript-eslint/related-getter-setter-pairs",
+          "@typescript-eslint/require-await",
+          "@typescript-eslint/restrict-plus-operands",
+          "@typescript-eslint/restrict-template-expressions",
+          "@typescript-eslint/triple-slash-reference",
+          "@typescript-eslint/unbound-method",
+          "@typescript-eslint/unified-signatures",
+          "no-var",
+          "prefer-const",
+          "prefer-rest-params",
+          "prefer-spread"
+        ]
+      },
+      "title_zh": "不写类型检查能证明有错或毫无意义的代码（typescript-eslint strict-type-checked）"
+    },
+    "STY-012": {
+      "title": "No conditional expression nested in another",
+      "native": {
+        "python": [
+          "STY-012-python"
+        ],
+        "ts": [
+          "no-nested-ternary"
+        ],
+        "java": [
+          "STY-012-java"
+        ]
+      },
+      "title_zh": "条件表达式不嵌套在另一个条件表达式里"
+    },
+    "STY-013": {
+      "title": "No magic numbers: a number other than 0, 1 or -1 gets a name",
+      "native": {
+        "go": [
+          "mnd"
+        ],
+        "python": [
+          "PLR2004"
+        ],
+        "ts": [
+          "@typescript-eslint/no-magic-numbers"
+        ],
+        "java": [
+          "MagicNumber"
+        ],
+        "kotlin": [
+          "MagicNumber"
+        ]
+      },
+      "title_zh": "不用魔法数字：0、1、-1 以外的数字要有名字"
+    },
+    "STY-014": {
+      "title": "A switch handles every case: every value of an enum or union, or a default",
+      "native": {
+        "go": [
+          "exhaustive"
+        ],
+        "ts": [
+          "@typescript-eslint/switch-exhaustiveness-check"
+        ],
+        "java": [
+          "MissingSwitchDefault"
+        ]
+      },
+      "title_zh": "switch 处理每一种情况：枚举或联合类型的每个值，或者有 default"
+    },
+    "STY-015": {
+      "title": "Catch a specific error, never every exception",
+      "native": {
+        "python": [
+          "BLE001",
+          "E722"
+        ],
+        "java": [
+          "IllegalCatch"
+        ],
+        "kotlin": [
+          "TooGenericExceptionCaught"
+        ]
+      },
+      "title_zh": "只捕获具体的错误，绝不捕获所有异常"
+    },
+    "BE-001": {
+      "title": "Handlers never touch the database or repositories directly",
+      "native": {
+        "go": [
+          "depguard"
+        ],
+        "python": [
+          "importlinter:BE-001"
+        ],
+        "ts": [
+          "no-restricted-imports",
+          "BE-001-ts"
+        ],
+        "java": [
+          "ImportControl"
+        ]
+      },
+      "title_zh": "handler 从不直接访问数据库或 repository"
+    },
+    "BE-002": {
+      "title": "SQL is parameterized, never built from strings",
+      "native": {
+        "go": [
+          "gosec:G201",
+          "gosec:G202"
+        ],
+        "python": [
+          "S608"
+        ],
+        "ts": [
+          "BE-002-ts"
+        ],
+        "java": [
+          "BE-002-java"
+        ]
+      },
+      "escape": "SQL that takes no bind parameters (DDL) may carry `// BE-002: <why the text is safe>` right above the statement (TypeScript). An empty reason still fires.",
+      "title_zh": "SQL 参数化，从不拼接字符串",
+      "escape_zh": "不支持绑定参数的 SQL（DDL）可以在语句正上方写 `// BE-002: <为什么这段文本是安全的>`（TypeScript）。理由为空时仍会报出。"
+    },
+    "BE-003": {
+      "title": "Outbound HTTP calls have a timeout",
+      "native": {
+        "go": [
+          "BE-003-go"
+        ],
+        "python": [
+          "S113"
+        ],
+        "ts": [
+          "BE-003-ts",
+          "BE-003-ts-client"
+        ],
+        "java": [
+          "BE-003-java"
+        ]
+      },
+      "title_zh": "对外的 HTTP 调用设置超时"
+    },
+    "BE-004": {
+      "title": "Secrets and credentials never reach the logs",
+      "native": {
+        "go": [
+          "BE-004-go"
+        ],
+        "python": [
+          "BE-004-python"
+        ],
+        "ts": [
+          "BE-004-ts"
+        ],
+        "java": [
+          "BE-004-java"
+        ]
+      },
+      "title_zh": "密钥和凭据从不写进日志"
+    },
+    "BE-005": {
+      "title": "Internal error text never reaches the client",
+      "native": {
+        "go": [
+          "BE-005-go"
+        ],
+        "python": [
+          "BE-005-python"
+        ],
+        "ts": [
+          "BE-005-ts",
+          "BE-005-ts-response"
+        ],
+        "java": [
+          "BE-005-java"
+        ]
+      },
+      "title_zh": "内部错误信息从不返回给客户端"
+    },
+    "BE-006": {
+      "title": "Migrations use lock-safe Postgres DDL",
+      "native": {
+        "sql": [
+          "squawk:adding-required-field",
+          "squawk:require-concurrent-index-creation",
+          "squawk:adding-not-nullable-field",
+          "squawk:ban-drop-column"
+        ],
+        "ts": [
+          "BE-006-ts-index",
+          "BE-006-ts-lock-timeout",
+          "BE-006-ts-fk",
+          "BE-006-ts-not-null",
+          "BE-006-ts-type",
+          "BE-006-ts-knex-index",
+          "BE-006-ts-knex-not-null",
+          "BE-006-ts-knex-fk",
+          "BE-006-ts-sequelize"
+        ]
+      },
+      "title_zh": "迁移使用不会长时间锁表的 Postgres DDL"
+    },
+    "BE-007": {
+      "title": "An applied migration is never edited",
+      "native": {
+        "sql": [
+          "migration-checksum"
+        ],
+        "ts": [
+          "migration-checksum"
+        ]
+      },
+      "title_zh": "已执行的迁移从不修改"
+    },
+    "BE-008": {
+      "title": "List operations have a fixed query budget (no N+1)",
+      "native": {
+        "api": [
+          "api-tests:BE-008"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "列表操作的查询次数固定（无 N+1）"
+    },
+    "BE-009": {
+      "title": "Write operations are idempotent per Idempotency-Key",
+      "native": {
+        "api": [
+          "api-tests:BE-009"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "写操作按 Idempotency-Key 幂等"
+    },
+    "BE-010": {
+      "title": "Write endpoints require Idempotency-Key and pass it through",
+      "native": {
+        "api": [
+          "api-tests:BE-010"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "写接口要求并透传 Idempotency-Key"
+    },
+    "BE-011": {
+      "title": "Concurrent retries with one Idempotency-Key create one result, no errors",
+      "native": {
+        "api": [
+          "api-tests:BE-010"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "用同一个 Idempotency-Key 并发重试，只产生一个结果，不报错"
+    },
+    "BE-012": {
+      "title": "A reused Idempotency-Key with a different request body gets 422",
+      "native": {
+        "api": [
+          "api-tests:BE-010"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "同一个 Idempotency-Key 搭配不同请求体，返回 422"
+    },
+    "BE-013": {
+      "title": "Idempotency keys are scoped to the caller",
+      "native": {
+        "api": [
+          "api-tests:BE-010"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "幂等 key 按调用者隔离"
+    },
+    "BE-014": {
+      "title": "Idempotency keys expire: a TTL in the spec and a cleanup job that releases only expired keys",
+      "native": {
+        "api": [
+          "api-tests:BE-014"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "幂等 key 会过期：spec 里声明 TTL，清理任务只释放已过期的 key"
+    },
+    "BE-015": {
+      "title": "Scheduled jobs are declared, run often enough, and single-flight across instances",
+      "native": {
+        "jobs": [
+          "jobs:BE-015"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "定时任务有声明、运行频率足够，并且跨实例只会单实例运行"
+    },
+    "BE-016": {
+      "title": "List operations are paged: a bounded limit with a default, and a cursor",
+      "native": {
+        "api": [
+          "api-tests:BE-016"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "列表操作分页：有上限和默认值的 limit，以及游标"
+    },
+    "BE-017": {
+      "title": "Every route is in the spec, and every non-public route rejects anonymous callers",
+      "native": {
+        "api": [
+          "api-tests:BE-017"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "每个路由都在 spec 中，每个非公开路由都拒绝匿名调用"
+    },
+    "BE-018": {
+      "title": "Owner-scoped operations never expose another caller's resources",
+      "native": {
+        "api": [
+          "api-tests:BE-018"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "按所有者隔离的操作从不暴露其他调用者的资源"
+    },
+    "BE-019": {
+      "title": "Every operation declares the roles it needs, and a caller without them gets 403",
+      "native": {
+        "api": [
+          "api-tests:BE-019"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "每个操作声明所需角色，缺少角色的调用者得到 403"
+    },
+    "BE-020": {
+      "title": "Row-scoped operations show only rows matching the caller's attribute, and nothing when it is missing",
+      "native": {
+        "api": [
+          "api-tests:BE-020"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "按行过滤的操作只返回匹配调用者属性的行，缺少属性时什么都不返回"
+    },
+    "BE-021": {
+      "title": "Hierarchy writes keep the tree valid: no cycles, no deleting a region with children or rows",
+      "native": {
+        "api": [
+          "api-tests:BE-021"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "层级写入保持树结构有效：无环，不删除带子节点或数据的区域"
+    },
+    "BE-022": {
+      "title": "Scoped writes stay strictly inside the caller's subtree",
+      "native": {
+        "api": [
+          "api-tests:BE-022"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "带范围的写入严格限制在调用者的子树内"
+    },
+    "BE-023": {
+      "title": "Naturally idempotent writes (PUT, DELETE, or a POST deduplicated on a natural key) can be repeated safely",
+      "native": {
+        "api": [
+          "api-tests:BE-023"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "天然幂等的写操作（PUT、DELETE，或按天然键去重的 POST）可以安全地重复执行"
+    },
+    "BE-024": {
+      "title": "Concurrent hierarchy writes can't corrupt the tree: no cycles, no orphans, no 5xx",
+      "native": {
+        "api": [
+          "api-tests:BE-024"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "并发的层级写入不会破坏树结构：无环、无孤儿节点、无 5xx"
+    },
+    "BE-025": {
+      "title": "Search input is matched literally: wildcards in a keyword never widen the match",
+      "native": {
+        "api": [
+          "api-tests:BE-025"
+        ],
+        "go": [
+          "runtime"
+        ],
+        "python": [
+          "runtime"
+        ],
+        "ts": [
+          "runtime"
+        ],
+        "java": [
+          "runtime"
+        ]
+      },
+      "title_zh": "搜索输入按字面匹配：关键字中的通配符从不扩大匹配范围"
+    },
+    "BE-026": {
+      "title": "A recorded test is never removed or skipped silently",
+      "native": {
+        "go": [
+          "test-lock"
+        ],
+        "python": [
+          "test-lock"
+        ],
+        "ts": [
+          "test-lock"
+        ],
+        "java": [
+          "test-lock"
+        ]
+      },
+      "title_zh": "已记录的测试从不被悄悄删除或跳过"
+    },
+    "REV-001": {
+      "title": "Reuse before you add: no second helper, constant or config entry for the same thing",
+      "enforcement": "review",
+      "native": {},
+      "title_zh": "先复用再新增：同一件事不出现第二个 helper、常量或配置项"
+    },
+    "REV-002": {
+      "title": "A name says what the value is: its unit, whose it is, and what it includes",
+      "enforcement": "review",
+      "native": {},
+      "title_zh": "名字说明值是什么：单位、属于谁、包含什么"
+    },
+    "REV-003": {
+      "title": "A comment states the non-obvious why, about the code as it is now",
+      "enforcement": "review",
+      "native": {},
+      "title_zh": "注释说明不显而易见的原因，针对代码现在的样子"
+    },
+    "REV-004": {
+      "title": "A test asserts the exact value it can compute, not a bound",
+      "enforcement": "review",
+      "native": {},
+      "title_zh": "测试断言它能算出的精确值，而不是一个范围"
+    },
+    "REV-005": {
+      "title": "Fakes and mocks match the real thing: names, signatures and data from its source",
+      "enforcement": "review",
+      "native": {},
+      "title_zh": "假对象和 mock 与真实对象一致：名字、签名和来自其源头的数据"
+    },
+    "REV-006": {
+      "title": "A test puts the system in the state it is about, instead of faking it at the call",
+      "enforcement": "review",
+      "native": {},
+      "title_zh": "测试把系统真正置于它要测的状态，而不是在调用处伪造"
+    },
+    "REV-007": {
+      "title": "Deciding and acting are separate steps; a long function reads as a sequence of named steps",
+      "enforcement": "review",
+      "native": {},
+      "title_zh": "决策和执行是分开的步骤；长函数读起来是一串有名字的步骤"
+    },
+    "REV-008": {
+      "title": "Shared code takes its environment as input: no hardcoded environment, network or identifier",
+      "enforcement": "review",
+      "native": {},
+      "title_zh": "共享代码把环境作为输入：不硬编码环境、网络或标识符"
+    }
+  }
+}

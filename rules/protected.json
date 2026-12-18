@@ -1,0 +1,29 @@
+{
+  "$comment": "Files that define what passing means. An agent must not change them to make a gate pass: the hook (tooling/scripts/protect-hook.mjs) refuses the edit in a Claude Code session, and CODEOWNERS makes a person review any change that reaches a pull request. tooling/scripts/check-protected.mjs lists which of them a change touches. A rule change is made on purpose, by a person or in a session started with STYLE_RULE_CHANGE=1, and lands with `make verify` green. stacks/go/go.mod is here because an agent facing a tool-version error tends to lower its Go version to match the tool; dependency changes are reviewed as a side effect.",
+  "paths": [
+    "rules/**",
+    "tooling/**",
+    "AGENTS.md",
+    "CODEOWNERS",
+    "Makefile",
+    ".claude/settings.json",
+    ".claude/skills/style-review/**",
+    "contracts/api/fixtures/**",
+    "contracts/db/fixtures/**",
+    "contracts/db/migrations.lock",
+    "**/fixtures/**",
+    "stacks/go/go.mod",
+    "stacks/go/.golangci.yml",
+    "stacks/go/internal/repository/ordertest/**",
+    "stacks/python/pyproject.toml",
+    "stacks/python/tests/contract.py",
+    "stacks/ts/eslint.config.mjs",
+    "stacks/ts/.prettierrc.json",
+    "stacks/ts/tsconfig.json",
+    "stacks/ts/tsconfig.test.json",
+    "stacks/ts/test/contract.ts",
+    "stacks/jvm/config/**",
+    "stacks/jvm/build.gradle.kts",
+    "stacks/jvm/src/test/java/com/example/order/repository/OrderContract.java"
+  ]
+}

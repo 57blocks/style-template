@@ -1,0 +1,19 @@
+id: BE-006-ts-knex-not-null
+language: TypeScript
+severity: error
+message: "BE-006: NOT NULL on an existing table scans it under an ACCESS EXCLUSIVE lock, and a new NOT NULL column without a default fails on any row. Add the column nullable (or with .defaultTo()), backfill, add a CHECK (col IS NOT NULL) NOT VALID constraint with knex.raw, VALIDATE it, then set NOT NULL."
+files:
+  - "**/migrations/**"
+rule:
+  pattern: $C.notNullable()
+  inside:
+    stopBy: end
+    pattern: $S.alterTable($$$)
+  # A new column with a default is filled in without a scan.
+  # Only the column's own statement counts, not the alterTable around it.
+  not:
+    inside:
+      stopBy:
+        kind: expression_statement
+      kind: expression_statement
+      regex: "\\.defaultTo\\("

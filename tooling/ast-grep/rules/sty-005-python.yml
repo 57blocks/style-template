@@ -1,0 +1,10 @@
+id: STY-005-python
+language: Python
+severity: error
+message: "STY-005: contextlib.suppress(Exception) swallows every error. Catch the specific exception, log it, and re-raise or handle it."
+rule:
+  any:
+    - pattern: contextlib.suppress(Exception)
+    - pattern: contextlib.suppress(BaseException)
+    - pattern: suppress(Exception)
+    - pattern: suppress(BaseException)

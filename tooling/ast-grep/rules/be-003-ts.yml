@@ -1,0 +1,19 @@
+id: BE-003-ts
+language: TypeScript
+severity: error
+message: "BE-003: outbound HTTP needs a timeout. Use getJson from src/platform/http-client.ts, or pass { signal: AbortSignal.timeout(ms) } to fetch."
+# Tests call local servers: a timeout there guards nothing.
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "**/*-test.ts"
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/__tests__/**"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: "^fetch$"
+  not:
+    regex: "signal"

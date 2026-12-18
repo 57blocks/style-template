@@ -1,0 +1,25 @@
+# Changes to what passing means need a review from the rules owners.
+# Generated from rules/protected.json; keep the two in step. Replace the team placeholder.
+/rules/** @your-org/backend-rules
+/tooling/** @your-org/backend-rules
+/AGENTS.md @your-org/backend-rules
+/CODEOWNERS @your-org/backend-rules
+/Makefile @your-org/backend-rules
+/.claude/settings.json @your-org/backend-rules
+/contracts/api/fixtures/** @your-org/backend-rules
+/contracts/db/fixtures/** @your-org/backend-rules
+/contracts/db/migrations.lock @your-org/backend-rules
+**/fixtures/** @your-org/backend-rules
+/stacks/go/go.mod @your-org/backend-rules
+/stacks/go/.golangci.yml @your-org/backend-rules
+/stacks/go/internal/repository/ordertest/** @your-org/backend-rules
+/stacks/python/pyproject.toml @your-org/backend-rules
+/stacks/python/tests/contract.py @your-org/backend-rules
+/stacks/ts/eslint.config.mjs @your-org/backend-rules
+/stacks/ts/.prettierrc.json @your-org/backend-rules
+/stacks/ts/tsconfig.json @your-org/backend-rules
+/stacks/ts/tsconfig.test.json @your-org/backend-rules
+/stacks/ts/test/contract.ts @your-org/backend-rules
+/stacks/jvm/config/** @your-org/backend-rules
+/stacks/jvm/build.gradle.kts @your-org/backend-rules
+/stacks/jvm/src/test/java/com/example/order/repository/OrderContract.java @your-org/backend-rules

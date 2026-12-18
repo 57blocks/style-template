@@ -1,0 +1,8 @@
+id: BE-006-ts-type
+language: TypeScript
+severity: error
+message: "BE-006: changing a column's type rewrites the table under an ACCESS EXCLUSIVE lock. Add a new column, backfill it in batches, and switch over."
+files:
+  - "**/migrations/**"
+rule:
+  pattern: $C.setDataType($$$)

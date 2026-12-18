@@ -1,0 +1,15 @@
+id: BE-004-java
+language: Java
+severity: error
+message: "BE-004: never log credentials or secrets. Drop the field, or log a non-secret identifier (user id, key id) instead."
+rule:
+  kind: method_invocation
+  has:
+    field: name
+    regex: "^(trace|debug|info|warn|error)$"
+  all:
+    - has:
+        field: arguments
+        has:
+          kind: identifier
+          regex: "^(?i:password|passwd|secret|token|apiKey|cardNumber)$"

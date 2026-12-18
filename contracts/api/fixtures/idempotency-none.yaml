@@ -1,0 +1,28 @@
+# x-idempotency: none. A write that needs no deduplication is exempt from the
+# Idempotency-Key rules only with a reason. These operations declare security
+# and roles, so the only findings left are the ones under test.
+# `# expect: XXX` applies to the next line; `# expect-clean: XXX` means it must not fire there.
+openapi: 3.1.0
+info:
+  title: Writes without deduplication (fixture)
+  version: 1.0.0
+security:
+  - caller: []
+paths:
+  /preflight:
+    post:
+      # expect-clean: BE-009, BE-010, BE-014
+      operationId: preflightThing
+      x-roles: []
+      x-idempotency: none
+      x-idempotency-reason: Checks a submission and stores nothing; a repeat returns the same answer.
+      responses:
+        "200": { description: The check }
+  /uploads:
+    post:
+      # expect: BE-009
+      operationId: uploadThing
+      x-roles: []
+      x-idempotency: none
+      responses:
+        "201": { description: Uploaded }

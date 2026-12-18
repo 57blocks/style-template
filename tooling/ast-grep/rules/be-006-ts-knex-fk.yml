@@ -1,0 +1,13 @@
+id: BE-006-ts-knex-fk
+language: TypeScript
+severity: error
+message: "BE-006: adding a foreign key to an existing table validates every row while holding locks on both tables. Use knex.raw: ADD CONSTRAINT ... NOT VALID, then VALIDATE CONSTRAINT in a later migration."
+files:
+  - "**/migrations/**"
+rule:
+  any:
+    - pattern: $T.foreign($$$)
+    - pattern: $C.references($$$)
+  inside:
+    stopBy: end
+    pattern: $S.alterTable($$$)

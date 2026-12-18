@@ -1,0 +1,20 @@
+id: STY-007-go
+language: Go
+severity: error
+message: "STY-007: read environment variables only in the config module. Add a field there and pass the value in. Example: internal/config/config.go → Load"
+# A bare `os.Getenv($A)` pattern parses as a Go type conversion and never
+# matches, silently. Match the call node and its callee text instead.
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: "^os\\.(Getenv|LookupEnv|Environ)$"
+ignores:
+  - "**/config/**"
+  - "**/config.*"
+  # Tests may read their database URL from the environment.
+  - "**/*_test.go"
+  - "**/tests/**"
+  - "**/test/**"
+  - "**/*.test.ts"
+  - "**/src/test/**"

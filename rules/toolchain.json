@@ -1,0 +1,18 @@
+{
+  "$comment": "The one pin for every style tool. The Makefile, tooling/scripts/verify.mjs and stacks/jvm/build.gradle.kts read their versions from here; the Gradle plugins block takes only literals, and verify checks them against this file. verify also refuses to run with another golangci-lint or ast-grep on PATH: a different linter version is a different rule set. Bump here first, in one pass, then re-run `make verify`.",
+  "golangci-lint": "2.16.0",
+  "ruff": "0.17.7",
+  "import-linter": "2.17",
+  "ast-grep": "0.51.4",
+  "eslint": "10.17.0",
+  "typescript-eslint": "8.76.0",
+  "prettier": "3.10.3",
+  "typescript": "6.0.3",
+  "gradle-image": "gradle:8.14-jdk21",
+  "checkstyle": "14.5.0",
+  "pmd": "7.30.0",
+  "detekt": "1.23.8",
+  "spotless": "8.12.0",
+  "palantir-java-format": "2.103.0",
+  "ktfmt": "0.64"
+}

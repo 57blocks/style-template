@@ -1,0 +1,11 @@
+id: BE-006-ts-not-null
+language: TypeScript
+severity: error
+message: "BE-006: SET NOT NULL scans the whole table under an ACCESS EXCLUSIVE lock. Add a CHECK (col IS NOT NULL) NOT VALID constraint, VALIDATE it, then set NOT NULL."
+files:
+  - "**/migrations/**"
+rule:
+  pattern: $C.setNotNull()
+  inside:
+    stopBy: end
+    pattern: $A.alterColumn($$$)

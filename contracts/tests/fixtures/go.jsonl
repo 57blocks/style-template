@@ -1,0 +1,12 @@
+{"Action":"start","Package":"example.com/fixture/config"}
+{"Action":"skip","Package":"example.com/fixture/config","Elapsed":0}
+{"Action":"start","Package":"example.com/fixture/orders"}
+{"Action":"run","Package":"example.com/fixture/orders","Test":"TestCreateOrder"}
+{"Action":"output","Package":"example.com/fixture/orders","Test":"TestCreateOrder","Output":"=== RUN   TestCreateOrder\n"}
+{"Action":"pass","Package":"example.com/fixture/orders","Test":"TestCreateOrder","Elapsed":0.01}
+{"Action":"run","Package":"example.com/fixture/orders","Test":"TestSkippedOrder"}
+{"Action":"output","Package":"example.com/fixture/orders","Test":"TestSkippedOrder","Output":"    orders_test.go:20: flaky on CI\n"}
+{"Action":"skip","Package":"example.com/fixture/orders","Test":"TestSkippedOrder","Elapsed":0}
+{"Action":"run","Package":"example.com/fixture/orders","Test":"TestNewOrder"}
+{"Action":"pass","Package":"example.com/fixture/orders","Test":"TestNewOrder","Elapsed":0}
+{"Action":"pass","Package":"example.com/fixture/orders","Elapsed":0.02}

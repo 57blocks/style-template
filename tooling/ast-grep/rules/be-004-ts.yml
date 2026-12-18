@@ -1,0 +1,21 @@
+id: BE-004-ts
+language: TypeScript
+severity: error
+message: "BE-004: never log credentials or secrets. Drop the field, or log a non-secret identifier (user id, key id) instead."
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: "(logger|log|console)\\.(log|debug|verbose|info|warn|error|fatal)$"
+  all:
+    - has:
+        field: arguments
+        has:
+          stopBy: end
+          any:
+            - kind: shorthand_property_identifier
+              regex: "^(?i:password|passwd|secret|token|apiKey|cardNumber|authorization)$"
+            - kind: property_identifier
+              regex: "^(?i:password|passwd|secret|token|apiKey|cardNumber|authorization)$"
+            - kind: identifier
+              regex: "^(?i:password|passwd|secret|token|apiKey|cardNumber)$"

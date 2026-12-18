@@ -1,0 +1,9 @@
+id: STY-012-java
+language: Java
+severity: error
+message: "STY-012: a ternary inside another is hard to read. Use if statements, or give each branch its own method."
+rule:
+  kind: ternary_expression
+  has:
+    kind: ternary_expression
+    stopBy: end

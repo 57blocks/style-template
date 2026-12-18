@@ -1,0 +1,71 @@
+id: BE-003-ts-client
+language: TypeScript
+severity: error
+message: "BE-003: outbound HTTP needs a timeout. Pass { timeout: ms } to the axios or got call, or make a client once with axios.create({ timeout: ms }) / got.extend({ timeout: { request: ms } }) and call that."
+# A call to axios or got with no timeout (or AbortSignal) in its options. Options
+# passed in as a variable are someone else's to check: the rule doesn't fire then.
+# Tests call local servers: a timeout there guards nothing.
+ignores:
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "**/*-test.ts"
+  - "**/test/**"
+  - "**/tests/**"
+  - "**/__tests__/**"
+rule:
+  kind: call_expression
+  any:
+    # Options come after the URL: axios.get(url, config), got(url, options).
+    - has:
+        field: function
+        regex: "^(axios|got)\\.(get|delete|head|options)$|^got$"
+      not:
+        has:
+          field: arguments
+          has:
+            any:
+              - kind: identifier
+              - kind: member_expression
+              - kind: call_expression
+              - kind: spread_element
+            nthChild:
+              position: "n+2"
+    # Options come after the URL and the body: axios.post(url, data, config).
+    - has:
+        field: function
+        regex: "^(axios|got)\\.(post|put|patch)$"
+      not:
+        has:
+          field: arguments
+          has:
+            any:
+              - kind: identifier
+              - kind: member_expression
+              - kind: call_expression
+              - kind: spread_element
+            nthChild:
+              position: "n+3"
+    # Options are the only argument: axios(config), axios.request(config),
+    # axios.create(config), got.extend(options).
+    - has:
+        field: function
+        regex: "^axios(\\.(request|create))?$|^got\\.extend$"
+      not:
+        has:
+          field: arguments
+          has:
+            any:
+              - kind: identifier
+              - kind: member_expression
+              - kind: call_expression
+              - kind: spread_element
+  not:
+    has:
+      field: arguments
+      has:
+        stopBy: end
+        any:
+          - kind: property_identifier
+            regex: "^(timeout|signal)$"
+          - kind: shorthand_property_identifier
+            regex: "^(timeout|signal)$"

@@ -1,0 +1,11 @@
+id: STY-004-kotlin
+language: Kotlin
+severity: error
+message: "STY-004: a @Suppress needs a reason. Put `// STY-004: <why>` on the line above it, or fix the code instead."
+rule:
+  kind: annotation
+  regex: "^@Suppress"
+  not:
+    follows:
+      kind: line_comment
+      regex: "STY-004:"

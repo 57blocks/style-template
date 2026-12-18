@@ -1,0 +1,33 @@
+# BE-016 page ceilings. These reuse operationIds that have every contract test,
+# so the only finding left is the one under test.
+# `# expect: XXX` applies to the next line; `# expect-clean: XXX` means it must not fire there.
+openapi: 3.1.0
+info:
+  title: Page ceilings (fixture)
+  version: 1.0.0
+security:
+  - caller: []
+paths:
+  /orders:
+    get:
+      # expect: BE-016
+      operationId: listOrders
+      x-roles: []
+      x-list: true
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 20 } }
+        - { name: after, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200": { description: A page }
+  /admin/regions:
+    get:
+      # expect-clean: BE-016
+      operationId: listRegions
+      x-roles: [region-admin]
+      x-list: true
+      x-max-page-size-reason: The aggregator pages through every region once a minute.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 20 } }
+        - { name: after, in: query, schema: { type: string, maxLength: 200 } }
+      responses:
+        "200": { description: A page }

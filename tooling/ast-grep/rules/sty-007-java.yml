@@ -1,0 +1,17 @@
+id: STY-007-java
+language: Java
+severity: error
+message: "STY-007: read environment variables only in the config module. Add a field there and pass the value in. Example: src/main/java/com/example/config/AppConfig.java → load"
+rule:
+  any:
+    - pattern: System.getenv($$$)
+    - pattern: System.getenv()
+ignores:
+  - "**/config/**"
+  - "**/config.*"
+  # Tests may read their database URL from the environment.
+  - "**/*_test.go"
+  - "**/tests/**"
+  - "**/test/**"
+  - "**/*.test.ts"
+  - "**/src/test/**"

@@ -1,0 +1,30 @@
+id: BE-005-ts-response
+language: TypeScript
+severity: error
+message: "BE-005: don't send an error's message or stack to the client. Log the error, then answer with a fixed public message: res.status(500).json({ error: \"internal error\" })."
+# Express/Koa/Hono/Fastify responses (res.json, res.send, reply.send, c.json, …)
+# carrying err.message or err.stack, in handler files (metadata.layer).
+metadata:
+  layer: handlers
+files:
+  - "**/*.controller.ts"
+  - "**/*.routes.ts"
+  - "**/*.router.ts"
+  - "**/*.handler.ts"
+  - "**/routes/**/*.ts"
+  - "**/handlers/**/*.ts"
+  - "**/controllers/**/*.ts"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: "\\.(json|send|end|write|text|html)$"
+  all:
+    - has:
+        field: arguments
+        has:
+          stopBy: end
+          kind: member_expression
+          has:
+            field: property
+            regex: "^(message|stack)$"

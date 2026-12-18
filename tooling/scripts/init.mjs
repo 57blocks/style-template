@@ -1,0 +1,899 @@
+#!/usr/bin/env node
+// Sets a project up with the rules in one command, like `git init`.
+//
+//   node <style-template>/tooling/scripts/init.mjs [<dir>] [--stack=go|python|ts|jvm]
+//        [--source=<npm spec>] [--lock] [--upgrade] [--dry-run] [--no-install]
+//        [--grace-days=90] [--today=YYYY-MM-DD]
+//
+// Everything the rules need goes in one directory, .style/:
+//
+//   .style/package.json     depends on the template at a pinned version (--source:
+//                           a git URL with a tag, a registry version, a tarball)
+//   .style/project.json     where the project's code, spec and migrations are
+//   .style/levels.json      rules turned down for now, with reason and expiry
+//   .style/gate-policy.json, protected.json
+//   .style/locks/           one lock per migrations directory (BE-007)
+//   .style/ADOPTION.md      what init found
+//
+// The template's code is never copied: it is installed in .style/node_modules
+// (gitignored), and `.style/node_modules/.bin/style check` runs it. Outside
+// .style/, init only appends the rules section to AGENTS.md and adds the
+// protect hook to .claude/settings.json: the places agents read.
+//
+// A new project (an empty directory, or one holding only .git, README,
+// LICENSE, .gitignore) also gets one stack's example code, the example
+// contracts and a Makefile: every rule at error, the example domain to replace.
+//
+// An existing project keeps its code, build and linters. Init detects its
+// stacks and source directories, its migrations directories and its API spec,
+// and measures. Migrations aren't locked (BE-007) unless --lock is given: a
+// project in development may still rewrite them; it runs `style lock` once
+// before its first release. Every rule stays
+// at error: the report lists the rules with findings and the `style level`
+// command that would defer them (--grace-days sets its --for), and the
+// project decides.
+//
+// --upgrade, run by `style upgrade` (upgrade.mjs) once the newer version is
+// installed, keeps the project's decisions: it finds migrations
+// directories that appeared since (and locks them if the project locks its
+// migrations already), replaces the AGENTS.md rules
+// section, and re-measures: a warn level an older init wrote is removed once
+// its rule has no findings, a rule failing at error is reported (never turned
+// down), and a level a person wrote is never changed. It also moves a project set up by an older init (rules/,
+// tooling/, style.mk, locks beside the migrations) into .style/.
+//
+// Init never overwrites a file it didn't create: if one is in the way it stops
+// and names it.
+
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { createInterface } from "node:readline/promises";
+import { parseDocument } from "yaml";
+
+import { PKG as TEMPLATE } from "./lib/context.mjs";
+import { sortLevels } from "./lib/levels.mjs";
+import { GENERATED, measure as measureAt, measuredLevels } from "./lib/measure.mjs";
+import { LINT_STACK } from "./lib/project.mjs";
+import { globToRegExp } from "./lib/protected.mjs";
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? dflt;
+const target = path.resolve(args.find((a) => !a.startsWith("--")) ?? process.cwd());
+const dryRun = args.includes("--dry-run");
+// Lock the migrations present now (BE-007). Off by default: the template is
+// mostly adopted by projects in development, whose migrations may still change.
+const lockNow = args.includes("--lock");
+const upgrade = args.includes("--upgrade");
+const install = !args.includes("--no-install");
+const today = opt("today", new Date().toISOString().slice(0, 10));
+const graceDays = Number(opt("grace-days", "90"));
+const STACK_NAMES = ["go", "python", "ts", "jvm"];
+const DIR = ".style";
+const PKG_JSON = JSON.parse(readFileSync(path.join(TEMPLATE, "package.json"), "utf8"));
+// Where .style/package.json gets the template from: --source, else the spec the
+// project already installed it with (`npm install -D github:<org>/style-template#vX`
+// then `npx style init`), else this checkout, which works on this machine only.
+const SOURCE = opt("source") ?? installedSpec() ?? `file:${TEMPLATE}`;
+
+// A package doesn't know where it was installed from; the package.json that
+// depends on it does. Look in the one whose node_modules holds this copy, then
+// in the target's. A file: spec is skipped: it would only point back at a path.
+function installedSpec() {
+  const owners = [];
+  if (path.basename(path.dirname(TEMPLATE)) === "node_modules") owners.push(path.dirname(path.dirname(TEMPLATE)));
+  owners.push(target);
+  for (const dir of owners) {
+    const file = path.join(dir, "package.json");
+    if (!existsSync(file)) continue;
+    let pkg;
+    try {
+      pkg = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      continue;
+    }
+    for (const field of ["devDependencies", "dependencies", "optionalDependencies"]) {
+      const spec = pkg[field]?.[PKG_JSON.name];
+      if (typeof spec === "string" && !spec.startsWith("file:") && !spec.startsWith("link:")) return spec;
+    }
+  }
+  return null;
+}
+
+if (target === TEMPLATE) fail("init: the target is the template itself; run it in another directory.");
+
+// --- planning: every file init writes goes through here ----------------------
+
+const writes = []; // { rel, content } or { rel, from } (a copy); merge: may replace a file
+const notes = [];
+const plan = (rel, content, merge = false) => writes.push({ rel, content, merge });
+const planCopy = (rel, from = rel) => writes.push({ rel, from: path.join(TEMPLATE, from) });
+const read = (rel) => readFileSync(path.join(TEMPLATE, rel), "utf8");
+const json = (v) => `${JSON.stringify(v, null, 2)}\n`;
+const inTarget = (rel) => path.join(target, rel);
+
+function fail(msg) {
+  console.error(msg);
+  process.exit(2);
+}
+
+// The files under a template directory, minus caches, build output and fixtures.
+const SKIP = new Set(["node_modules", ".venv", "dist", "dist-test", "build", ".gradle", ".kotlin", "__pycache__", ".pytest_cache", ".ruff_cache", ".gates"]);
+function templateFiles(rel) {
+  const out = [];
+  const walk = (r) => {
+    for (const n of readdirSync(path.join(TEMPLATE, r))) {
+      if (SKIP.has(n) || n === "fixtures") continue;
+      const child = path.join(r, n);
+      if (statSync(path.join(TEMPLATE, child)).isDirectory()) walk(child);
+      else out.push(child);
+    }
+  };
+  walk(rel);
+  return out;
+}
+
+// --- what every project gets in .style/ ----------------------------------------
+
+const PROJECT_COMMENT = JSON.parse(read("rules/project.json")).$comment;
+const LEVELS_COMMENT = JSON.parse(read("rules/levels.json")).$comment;
+const STYLE_BIN = `${DIR}/node_modules/.bin/style`;
+
+function planStyleDir(project, { gates, protectedPaths }) {
+  plan(
+    `${DIR}/package.json`,
+    json({
+      name: `${path.basename(target)}-style`,
+      private: true,
+      description: "The backend rules this project follows. `.style/node_modules/.bin/style upgrade` moves to the newest release.",
+      dependencies: { [PKG_JSON.name]: SOURCE },
+    }),
+  );
+  plan(`${DIR}/.gitignore`, "node_modules/\n.gates/\n");
+  plan(`${DIR}/project.json`, json({ $comment: PROJECT_COMMENT, ...project }));
+  plan(`${DIR}/levels.json`, json({ $comment: LEVELS_COMMENT }));
+  const gp = JSON.parse(read("rules/gate-policy.json"));
+  plan(`${DIR}/gate-policy.json`, json({ ...gp, gates }));
+  const prot = JSON.parse(read("rules/protected.json"));
+  plan(`${DIR}/protected.json`, json({ $comment: prot.$comment, paths: protectedPaths }));
+  if (SOURCE.startsWith("file:")) notes.push(`${DIR}/package.json gets the template from ${SOURCE}, which only this machine has: point it at your git URL and tag (github:<org>/style-template#v${PKG_JSON.version}).`);
+  notes.push(`Add to CODEOWNERS: \`/${DIR}/** @your-org/backend-rules\` (changes to what passing means get the rules owners' review).`);
+}
+
+// The rules section joins the project's AGENTS.md, or replaces the one there.
+const MARK = "<!-- style-template:rules -->";
+const END = "<!-- /style-template:rules -->";
+// How a section written before the end marker existed ends.
+const OLD_TAIL = { en: "you and why. When the gate says STOP, stop and report.\n" };
+// The section's text is tooling/agents-section.md (verify keeps it under its
+// size limit: it is loaded into every agent session), with __STYLE__ and __DIR__
+// filled in.
+const AGENTS_SECTION = {
+  en: `${MARK}\n${read("tooling/agents-section.md").replaceAll("__STYLE__", STYLE_BIN).replaceAll("__DIR__", DIR)}${END}\n`,
+};
+
+function planAgents() {
+  // Agents read English: only AGENTS.md gets the section.
+  for (const [file, lang] of [["AGENTS.md", "en"]]) {
+    const p = inTarget(file);
+    if (!existsSync(p)) {
+      if (lang === "en") plan(file, `# Agent instructions\n\n${AGENTS_SECTION.en}`);
+      continue;
+    }
+    const cur = readFileSync(p, "utf8");
+    const start = cur.indexOf(MARK);
+    if (start < 0) {
+      plan(file, `${cur.trimEnd()}\n\n${AGENTS_SECTION[lang]}`, true);
+      continue;
+    }
+    const endMark = cur.indexOf(END, start);
+    const oldTail = cur.indexOf(OLD_TAIL[lang], start);
+    const end = endMark >= 0 ? endMark + END.length + 1 : oldTail >= 0 ? oldTail + OLD_TAIL[lang].length : -1;
+    if (end < 0) notes.push(`${file}: couldn't find the end of the rules section; replace it by hand.`);
+    else if (cur.slice(start, end) !== AGENTS_SECTION[lang]) plan(file, cur.slice(0, start) + AGENTS_SECTION[lang] + cur.slice(end), true);
+  }
+}
+
+// The protect hook joins .claude/settings.json; an older hook's command is updated.
+const HOOK_COMMAND = `node "$CLAUDE_PROJECT_DIR/${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/protect-hook.mjs"`;
+const AGENTS_HOOK = `node "$CLAUDE_PROJECT_DIR/${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/agents-hook.mjs"`;
+// Short commands in the project's own package.json, when it has one: npm run puts
+// only the root node_modules/.bin on PATH, so the scripts name the full path once.
+// A script of the same name the project already has is kept, with a note.
+const SCRIPTS = { style: STYLE_BIN, "style:check": `${STYLE_BIN} check`, "style:install": `npm --prefix ${DIR} ci` };
+let scripted = false;
+function planScripts() {
+  const p = inTarget("package.json");
+  if (!existsSync(p)) return;
+  const text = readFileSync(p, "utf8");
+  let pkg;
+  try {
+    pkg = JSON.parse(text);
+  } catch {
+    return notes.push("package.json doesn't parse, so the style scripts weren't added to it.");
+  }
+  scripted = true;
+  pkg.scripts ??= {};
+  const kept = [];
+  let changed = false;
+  for (const [name, command] of Object.entries(SCRIPTS)) {
+    if (pkg.scripts[name] === undefined) {
+      pkg.scripts[name] = command;
+      changed = true;
+    } else if (pkg.scripts[name] !== command) kept.push(name);
+  }
+  if (kept.length) notes.push(`package.json already has ${kept.join(", ")}; kept as is. The style commands: ${kept.map((n) => `"${n}": "${SCRIPTS[n]}"`).join(", ")}.`);
+  // Keep the file's own indentation and final newline.
+  const indent = text.match(/^[ \t]+(?=")/m)?.[0] ?? 2;
+  if (changed) plan("package.json", `${JSON.stringify(pkg, null, indent)}${text.endsWith("\n") ? "\n" : ""}`, true);
+}
+// What to type: npm scripts when the project has them, else the binary.
+const cmd = () =>
+  scripted
+    ? { install: "npm run style:install", check: "npm run style:check", lock: "npm run style -- lock", run: "npm run style --" }
+    : { install: `npm --prefix ${DIR} ci`, check: `${STYLE_BIN} check`, lock: `${STYLE_BIN} lock`, run: STYLE_BIN };
+
+function planHook() {
+  const p = inTarget(".claude/settings.json");
+  const settings = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : {};
+  const before = JSON.stringify(settings);
+  settings.hooks ??= {};
+  settings.hooks.PreToolUse ??= [];
+  let found = false;
+  for (const entry of settings.hooks.PreToolUse)
+    for (const h of entry.hooks ?? [])
+      if (String(h.command).includes("protect-hook.mjs")) {
+        h.command = HOOK_COMMAND;
+        found = true;
+      }
+  if (!found) settings.hooks.PreToolUse.push({ matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: HOOK_COMMAND }] });
+  // The rules again after a compaction, and for every subagent (agents-hook.mjs).
+  for (const [event, entry] of [
+    ["SessionStart", { matcher: "compact", hooks: [{ type: "command", command: AGENTS_HOOK }] }],
+    ["SubagentStart", { hooks: [{ type: "command", command: `${AGENTS_HOOK} --subagent` }] }],
+  ]) {
+    settings.hooks[event] ??= [];
+    const ours = settings.hooks[event].flatMap((e) => e.hooks ?? []).find((h) => String(h.command).includes("agents-hook.mjs"));
+    if (ours) ours.command = entry.hooks[0].command;
+    else settings.hooks[event].push(entry);
+  }
+  if (JSON.stringify(settings) !== before) plan(".claude/settings.json", json(settings), true);
+  // A hook in an ignored file protects only this machine.
+  if (spawnSync("git", ["check-ignore", "-q", ".claude/settings.json"], { cwd: target }).status === 0)
+    notes.push("The project's .gitignore ignores .claude/settings.json, so the protect hook reaches no one else: stop ignoring that file, or the protected files are guarded by CODEOWNERS alone.");
+}
+
+// The review skill (REV-xxx rules): the template's copy, kept up to date on every run.
+const SKILL_PATH = ".claude/skills/style-review/SKILL.md";
+function planSkill() {
+  const want = read(SKILL_PATH);
+  const p = inTarget(SKILL_PATH);
+  if (!existsSync(p) || readFileSync(p, "utf8") !== want) plan(SKILL_PATH, want, existsSync(p));
+}
+
+// --- a new project ------------------------------------------------------------
+
+async function planNew() {
+  let stack = opt("stack");
+  if (!stack && process.stdin.isTTY) {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    stack = (await rl.question(`Stack (${STACK_NAMES.join(", ")}): `)).trim();
+    rl.close();
+  }
+  if (!STACK_NAMES.includes(stack)) fail(`init: a new project needs --stack=<${STACK_NAMES.join("|")}>`);
+  const others = STACK_NAMES.filter((s) => s !== stack);
+  const tp = JSON.parse(read("rules/project.json"));
+
+  // The project's own files: the example code, contracts and a Makefile.
+  for (const f of templateFiles(`stacks/${stack}`)) planCopy(f);
+  for (const f of templateFiles("contracts").filter((f) => f !== "contracts/deploy/jobs.yaml" && !f.endsWith(".lock"))) planCopy(f);
+  if (existsSync(path.join(TEMPLATE, ".gitignore")) && !existsSync(inTarget(".gitignore"))) planCopy(".gitignore");
+  if (stack === "ts") plan("package.json", json({ name: path.basename(target), private: true, type: "module", workspaces: ["stacks/ts"] }));
+  plan("Makefile", skeletonMakefile(stack));
+  const jobs = parseDocument(read("contracts/deploy/jobs.yaml"));
+  for (const job of jobs.get("jobs").items) for (const o of others) job.get("entrypoints").delete(LINT_STACK[o]);
+  plan("contracts/deploy/jobs.yaml", jobs.toString({ lineWidth: 0 }));
+
+  // What defines passing: .style/, this stack's lint configs and contract helpers.
+  const stackProtected = JSON.parse(read("rules/protected.json")).paths.filter((p) => p.startsWith(`stacks/${stack}/`));
+  planStyleDir(
+    {
+      kind: "skeleton",
+      stacks: [stack],
+      sources: { [stack]: tp.sources[stack] },
+      tests: { [stack]: tp.tests[stack] },
+      // The same reports as the template's, under .style/.gates/ (gitignored); Gradle keeps its own.
+      testReports: { [stack]: tp.testReports[stack].replace(/^\.gates\//, `${DIR}/.gates/`) },
+      spec: tp.spec,
+      migrations: tp.migrations,
+      jobs: tp.jobs,
+      jobsCode: tp.jobsCode.filter((d) => d.startsWith(`stacks/${stack}/`)),
+    },
+    { gates: { check: "make check", "test-db": "make test-db" }, protectedPaths: [`${DIR}/**`, "Makefile", ".claude/settings.json", SKILL_PATH, ...stackProtected] },
+  );
+  planAgents();
+  planHook();
+  planSkill();
+  planScripts();
+}
+
+// The template's targets for one stack, calling the installed template for the rest.
+function skeletonMakefile(stack) {
+  const mk = read("Makefile");
+  const block = (name) => mk.match(new RegExp(`^${name}:\\n((?:\\t.*\\n)+)`, "m"))?.[1] ?? "";
+  const header = mk.split("\n").filter((l) => /^(GOLANGCI_LINT|RUFF|GRADLE|DB_URL)\b/.test(l));
+  return `# Made by style-template's init. The stack's own targets, and the template's
+# checks through ${STYLE_BIN} (installed by \`npm --prefix ${DIR} ci\`).
+${header.join("\n")}
+STYLE  = ${STYLE_BIN}
+DB     = STYLE_PROJECT=$(CURDIR) ${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/db.sh
+# Test reports for BE-026 (\`$(STYLE) tests\` compares them with ${DIR}/locks/tests.lock).
+REPORTS      = $(CURDIR)/${DIR}/.gates/reports
+GO_TEST_TEXT = node $(CURDIR)/${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/go-test-text.mjs
+
+.PHONY: fmt check test-db db-up db-down gate-check gate-test-db migrations-lock tests-lock
+
+fmt:
+${block(`fmt-${stack}`)}check:
+${block(`check-${stack}`)}\t$(STYLE) check
+db-up:
+\t$(DB) up
+db-down:
+\t$(DB) down
+test-db: db-up
+${block(`test-db-${stack}`)}\t$(STYLE) tests
+# What an agent runs: the same checks with bounded retries (${DIR}/gate-policy.json).
+gate-check:
+\t$(STYLE) gate check
+gate-test-db:
+\t$(STYLE) gate test-db
+
+# CI on the default branch only, after a migration is merged: record its checksum (BE-007).
+migrations-lock:
+\t$(STYLE) lock
+
+# CI on the default branch only, after make test-db: record the tests that ran (BE-026).
+tests-lock:
+\t$(STYLE) tests --update
+`;
+}
+
+// --- an existing project ------------------------------------------------------
+
+function planExisting() {
+  const found = detect(target);
+  if (found.stacks.length === 0) {
+    const js = found.files.some((f) => path.basename(f) === "package.json");
+    fail(
+      `init: found no Go, Python, TypeScript or JVM project in ${target}. It looks for go.mod, pyproject.toml / setup.py / requirements.txt, tsconfig.json, and build.gradle(.kts) / pom.xml.` +
+        (js ? "\nThere is a package.json but no tsconfig.json: plain JavaScript isn't covered, since the Node rules are written for TypeScript. Set up the TypeScript services only; JavaScript ones go unchecked." : ""),
+    );
+  }
+  globalThis.found = found;
+  // Handler-scoped rules (BE-001, BE-005) check nothing in a project whose
+  // handlers match none of their default globs: say so rather than pass quietly.
+  if (found.stacks.includes("ts")) {
+    const rule = parseDocument(read("tooling/ast-grep/rules/be-001-ts.yml")).toJS();
+    const res = rule.files.map(globToRegExp);
+    if (!found.files.some((f) => /\.ts$/.test(f) && res.some((re) => re.test(f))))
+      notes.push(`No file matches the handler globs of BE-001 and BE-005 (${rule.files.join(", ")}), so they check nothing here: list your handler files in layers.handlers in ${DIR}/project.json.`);
+  }
+  planStyleDir(
+    { kind: "existing", stacks: found.stacks, sources: found.sources, tests: {}, testReports: testReportsFor(found).paths, spec: found.spec, migrations: found.migrations, jobs: null, jobsCode: [] },
+    { gates: { check: `${STYLE_BIN} check` }, protectedPaths: [`${DIR}/**`, ".claude/settings.json", SKILL_PATH] },
+  );
+  planAgents();
+  planHook();
+  planSkill();
+  planScripts();
+}
+
+// BE-026 in a project with its own test commands: where each stack's report
+// goes (testReports in project.json), and how to make its test run write it,
+// for ADOPTION.md. Init can't edit those commands; it says what to add.
+// JVM builds already write JUnit XML (Gradle and Maven alike), per module.
+function testReportsFor(found) {
+  const reports = `${DIR}/.gates/reports`;
+  const paths = {};
+  const how = [];
+  for (const stack of found.stacks) {
+    if (stack === "go") {
+      paths.go = `${reports}/go.jsonl`;
+      how.push(`Go: \`go test -json ./... > ${paths.go}\` (the plain output stays readable with \`node ${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/go-test-text.mjs ${paths.go}\`)`);
+    } else if (stack === "python") {
+      paths.python = `${reports}/python.xml`;
+      how.push(`Python: \`pytest --junitxml=${paths.python}\``);
+    } else if (stack === "ts") {
+      paths.ts = `${reports}/ts.xml`;
+      how.push(`TypeScript: ${tsReportFlags(found, paths.ts)}`);
+    } else if (stack === "jvm") {
+      const builds = found.files.filter((f) => /(^|\/)(build\.gradle(\.kts)?|pom\.xml)$/.test(f));
+      paths.jvm = [...new Set(builds.map((f) => `${path.dirname(f).replace(/^\.$/, "") ? `${path.dirname(f)}/` : ""}${f.endsWith("pom.xml") ? "target/surefire-reports" : "build/test-results/test"}`))].sort();
+      how.push("JVM: nothing to add: Gradle and Maven already write JUnit XML (`build/test-results/test`, `target/surefire-reports`), and testReports lists every module's.");
+    }
+  }
+  return { paths, how };
+}
+
+// The flags that make the project's TypeScript test runner also write JUnit XML.
+function tsReportFlags(found, file) {
+  const deps = found.files
+    .filter((f) => path.basename(f) === "package.json")
+    .map((f) => {
+      try {
+        const p = JSON.parse(readFileSync(inTarget(f), "utf8"));
+        return Object.keys({ ...p.dependencies, ...p.devDependencies });
+      } catch {
+        return [];
+      }
+    })
+    .flat();
+  if (deps.includes("vitest")) return `\`vitest run --reporter=default --reporter=junit --outputFile.junit=${file}\``;
+  if (deps.includes("jest")) return `\`jest --ci --reporters=default --reporters=jest-junit\` with \`JEST_JUNIT_OUTPUT_FILE=${file}\` (add jest-junit as a dev dependency)`;
+  return `\`node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${file}\``;
+}
+
+const NATIVE_CONFIGS = {
+  go: ["stacks/go/.golangci.yml"],
+  python: ["stacks/python/pyproject.toml"],
+  ts: ["stacks/ts/eslint.config.mjs", "stacks/ts/.prettierrc.json", "stacks/ts/tsconfig.json"],
+  jvm: ["stacks/jvm/build.gradle.kts"],
+};
+
+// What the project has: its stacks and their source directories, its
+// migrations directories, its API spec. Directories are relative to the target.
+function detect(root) {
+  const SKIP_DIRS = new Set([...SKIP, "vendor", "venv", "target", "coverage", ".next", "out"]);
+  const files = [];
+  const walk = (rel, depth) => {
+    if (depth > 6) return;
+    for (const n of readdirSync(path.join(root, rel))) {
+      if (SKIP_DIRS.has(n) || n.startsWith(".")) continue;
+      const child = rel ? `${rel}/${n}` : n;
+      const st = statSync(path.join(root, child));
+      if (st.isDirectory()) walk(child, depth + 1);
+      else files.push(child);
+    }
+  };
+  walk("", 0);
+  const dirOf = (f) => path.dirname(f).replace(/^\.$/, "");
+  const srcOf = (d) => (existsSync(path.join(root, d, "src")) ? (d ? `${d}/src` : "src") : d || ".");
+  const MARKERS = {
+    go: (f) => path.basename(f) === "go.mod",
+    // A requirements.txt or setup.py marks a Python project without pyproject.toml.
+    python: (f) =>
+      path.basename(f) === "pyproject.toml" ||
+      (["setup.py", "requirements.txt"].includes(path.basename(f)) && files.some((x) => x.endsWith(".py") && x.startsWith(dirOf(f) ? `${dirOf(f)}/` : "") && path.basename(x) !== "setup.py")),
+    ts: (f) => path.basename(f) === "tsconfig.json",
+    jvm: (f) => /^(build\.gradle(\.kts)?|pom\.xml)$/.test(path.basename(f)),
+  };
+  const stacks = [];
+  const sources = {};
+  for (const s of STACK_NAMES) {
+    // A test project's own tsconfig or pyproject doesn't make it a source directory.
+    let dirs = files.filter(MARKERS[s]).map(dirOf).filter((d) => !/(^|\/)(tests?|__tests__|e2e|fixtures)(\/|$)/.test(d));
+    // A monorepo root with no src/ of its own: its packages are the sources.
+    dirs = dirs.filter((d) => !(dirs.some((o) => o !== d && (d === "" || o.startsWith(`${d}/`))) && !existsSync(path.join(root, d, "src"))));
+    const srcs = [...new Set(dirs.map(srcOf))].sort();
+    if (srcs.length === 0) continue;
+    stacks.push(s);
+    sources[s] = srcs.length === 1 ? srcs[0] : srcs;
+  }
+
+  // Migrations: every directory holding migration-named files under a path with a
+  // `migrations` or `migration` segment (migrations/, migrations/<database>/ for a
+  // service with several databases, TypeORM's migration/), or with Drizzle's
+  // meta/_journal.json beside them (drizzle/). Prisma's are
+  // <dir>/<version>_<name>/migration.sql.
+  const MIG = /^(V\d+__.+|\d+[_-].+)\.(sql|ts|js|mjs|py)$/;
+  // golang-migrate's pairs (0001_init.up.sql) are migrations wherever they are;
+  // Alembic's revisions (ab12cd34_init.py) are, under alembic/versions/.
+  const GOMIGRATE = /^\d+_.+\.(up|down)\.sql$/;
+  const ALEMBIC = /^[0-9a-f]{6,}_.+\.py$/;
+  const counts = new Map();
+  for (const f of files) {
+    const parts = f.split("/");
+    const name = parts.at(-1);
+    let dir = null;
+    if (GOMIGRATE.test(name) || (ALEMBIC.test(name) && parts.at(-2) === "versions" && parts.includes("alembic"))) {
+      const d = parts.slice(0, -1).join("/");
+      counts.set(d, (counts.get(d) ?? 0) + 1);
+      continue;
+    }
+    if (MIG.test(name)) dir = parts.slice(0, -1);
+    else if (name === "migration.sql" && /^\d+_/.test(parts.at(-2) ?? "")) dir = parts.slice(0, -2);
+    const isMigDir = (d) => d.includes("migrations") || d.includes("migration") || existsSync(path.join(root, ...d, "meta/_journal.json"));
+    if (dir && isMigDir(dir)) counts.set(dir.join("/"), (counts.get(dir.join("/")) ?? 0) + 1);
+  }
+  const migDirs = [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
+
+  const specs = files.filter((f) => /(^|\/)(openapi|swagger)[^/]*\.(ya?ml|json)$/i.test(f) && !f.includes("fixtures/"));
+  if (specs.length > 1) notes.push(`more than one API spec; using ${specs[0]}, not ${specs.slice(1).join(", ")}`);
+
+  const migrations = migDirs.length === 0 ? null : migDirs.length === 1 ? migDirs[0][0] : migDirs.map(([d]) => d);
+  return { files, stacks, sources, migrations, migrationCount: migDirs.reduce((n, [, c]) => n + c, 0), spec: specs[0] ?? null, specHelp: specs.length ? [] : specHelp(root, files) };
+}
+
+// No spec file: how each service could write one, from the framework it uses.
+// Where the code already builds a spec (Nest's SwaggerModule), say which file
+// and which route serves it. Returns [{ dir, en }].
+function specHelp(root, files) {
+  const text = (f) => {
+    try {
+      return readFileSync(path.join(root, f), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const dirOf = (f) => path.dirname(f).replace(/^\.$/, "") || ".";
+  const out = [];
+  for (const f of files.filter((x) => path.basename(x) === "package.json")) {
+    let pkg;
+    try {
+      pkg = JSON.parse(text(f));
+    } catch {
+      continue;
+    }
+    const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+    const dir = dirOf(f);
+    const inDir = (x) => dir === "." || x.startsWith(`${dir}/`);
+    if (deps["@nestjs/swagger"]) {
+      const file = files.find((x) => inDir(x) && /\.ts$/.test(x) && text(x).includes("SwaggerModule.createDocument"));
+      const src = file ? text(file) : "";
+      const route = src.match(/jsonDocumentUrl:\s*['"`]([^'"`]+)/)?.[1] ?? (src.match(/SwaggerModule\.setup\(\s*['"`]([^'"`]+)/)?.[1] ?? "api") + "-json";
+      out.push(
+        file
+          ? {
+              dir,
+              en: `${file} already builds a spec (SwaggerModule.createDocument). Write it to a file: a script that creates the app and writes SwaggerModule.createDocument(app, config) as JSON, or save GET /${route.replace(/^\//, "")} from a running server.`,
+            }
+          : { dir, en: "has @nestjs/swagger: build the document with DocumentBuilder and SwaggerModule.createDocument(app, config), and write it as JSON." },
+      );
+    } else if (deps["@nestjs/core"])
+      out.push({ dir, en: "NestJS: add @nestjs/swagger, build the document with SwaggerModule.createDocument(app, config) and write it as JSON." });
+    else if (deps.fastify)
+      out.push(
+        deps["@fastify/swagger"]
+          ? { dir, en: "Fastify with @fastify/swagger: after await app.ready(), write app.swagger() as JSON." }
+          : { dir, en: "Fastify: register @fastify/swagger (route schemas become the spec), then write app.swagger() after await app.ready()." },
+      );
+    else if (deps.express)
+      out.push({ dir, en: "Express routes carry no schema: write openapi.yaml by hand, or declare the routes with @asteasolutions/zod-to-openapi and generate it." });
+  }
+  for (const f of files) {
+    const base = path.basename(f);
+    const dir = dirOf(f);
+    if (["pyproject.toml", "requirements.txt", "setup.py"].includes(base) && /fastapi/i.test(text(f)))
+      out.push({ dir, en: 'FastAPI: python -c "import json; from <module> import app; print(json.dumps(app.openapi()))" > openapi.json' });
+    else if (base === "go.mod" && text(f).includes("gin-gonic/gin"))
+      out.push({ dir, en: "Gin: annotate the handlers for swaggo/swag and run swag init --v3.1 (OpenAPI 3), or write openapi.yaml by hand." });
+    else if (/^(build\.gradle(\.kts)?|pom\.xml)$/.test(base) && text(f).includes("spring-boot"))
+      out.push({ dir, en: "Spring Boot: add springdoc-openapi and save GET /v3/api-docs.yaml, or generate it in the build with springdoc-openapi-gradle-plugin / -maven-plugin." });
+  }
+  return out;
+}
+
+// --- running the template's checks on the project ------------------------------
+
+// The template's scripts (this checkout or package), run for the target project.
+const runScript = (name, a) =>
+  spawnSync(process.execPath, [path.join(TEMPLATE, "tooling/scripts", `${name}.mjs`), ...a], { cwd: target, encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, STYLE_PROJECT: target } });
+
+// Findings per rule id from every template check, with every rule on.
+const measure = () => measureAt(target);
+
+function installStyle() {
+  if (!install) return notes.push(`--no-install: run \`npm --prefix ${DIR} install\` before \`${STYLE_BIN} check\`.`);
+  const r = spawnSync("npm", ["--prefix", DIR, "install", "--no-audit", "--no-fund", "--silent"], { cwd: target, encoding: "utf8" });
+  if (r.status !== 0) notes.push(`npm --prefix ${DIR} install failed: ${r.stderr.trim().split("\n").pop()}`);
+}
+
+const findings = (n) => `${String(n)} finding${n === 1 ? "" : "s"}`;
+
+function finishNew() {
+  if (lockNow) runScript("check-migrations", ["--update", "--all-rules"]);
+  installStyle();
+  const stack = JSON.parse(readFileSync(inTarget(`${DIR}/project.json`), "utf8")).stacks[0];
+  const setup = { go: "", python: "(cd stacks/python && uv sync)", ts: "npm install", jvm: "(the JVM stack builds in Docker: no setup)" }[stack];
+  console.log(`
+Next:
+  1. ${setup || "(no setup for this stack)"}
+  2. make check          every rule is at error; the example code passes
+  3. make test-db        the contract tests, against a local Postgres in Docker
+  4. Replace the example domain (orders, regions, payments) with yours: the spec in
+     contracts/api/openapi.yaml with its x- extensions from the first operation,
+     migrations from V1, the contract helpers' data setup.
+  5. Run make check and make test-db in CI.
+${notes.map((n) => `note: ${n}`).join("\n")}`);
+}
+
+function finishExisting() {
+  const found = globalThis.found;
+  // With --lock, every migration present now is applied history.
+  if (found.migrations && lockNow) runScript("check-migrations", ["--update", "--all-rules"]);
+  installStyle();
+  // Every rule starts at error: which to turn down, and why, is the project's
+  // call. levels.json lists the failing rules at error with their counts, the
+  // place to make that call; the report gives the command.
+  const measured = measure();
+  const rules = JSON.parse(read("rules/rules.json")).rules;
+  writeFileSync(inTarget(`${DIR}/levels.json`), json(sortLevels({ $comment: LEVELS_COMMENT, ...measuredLevels(measured, (id) => Boolean(rules[id]), today, "the project adopted the rules") })));
+  const report = adoptionReport(found, measured);
+  writeFileSync(inTarget(`${DIR}/ADOPTION.md`), report.en);
+  console.log(report.text);
+}
+
+// The command a person runs to turn the failing rules down for now.
+const deferCommand = (ids) => `${cmd().run} level ${ids.join(" ")} warn --reason="<why the project isn't ready>" --for=${String(graceDays)}d`;
+const baselineCommand = () => `${cmd().run} level --baseline`;
+
+function adoptionReport(found, measured) {
+  const list = (v) => [v].flat().map((d) => `\`${d}\``).join(", ");
+  const warned = [...measured].sort();
+  const refs = found.stacks.flatMap((s) => NATIVE_CONFIGS[s]).map((f) => `\`${DIR}/node_modules/${PKG_JSON.name}/${f}\``).join(", ");
+  const table = (head, fmt) => `${head}\n|---|---|\n${warned.map(([id, n]) => fmt(id, n)).join("\n")}`;
+  const en = [
+    "# Adopting the backend rules",
+    "",
+    `Written by style-template's init on ${today}.`,
+    "",
+    "## What init found",
+    "",
+    "| | |",
+    "|---|---|",
+    ...found.stacks.map((s) => `| ${s} sources | ${list(found.sources[s])} |`),
+    `| Migrations | ${found.migrations ? `${list(found.migrations)} (${String(found.migrationCount)} ${lockState()})` : "none"} |`,
+    `| API spec | ${found.spec ? `\`${found.spec}\`` : "none found"} |`,
+    "",
+    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`spec\`. Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${lockNow ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lock}\`.` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lock}\` once and add the lock step to CI (step 6); from then on a recorded migration never changes (BE-007).`}`,
+    "",
+    "## Rule levels",
+    "",
+    warned.length === 0
+      ? "No findings: every rule is at error, and the check passes."
+      : `Every rule is at error, so the check fails until these are fixed or turned down. \`${DIR}/levels.json\` lists each of them at error with its count, and no date. Which rules to defer, and why, is your call. To turn some down for now (a reason is required):\n\n\`\`\`bash\n${deferCommand(warned.map(([id]) => id))}\n\`\`\`\n\n\`${baselineCommand()}\` rewrites the list from the check's findings later on.\n\n${table("| Rule | Findings |", (id, n) => `| ${id} | ${String(n)} |`)}`,
+    "",
+    "## Left for a person",
+    "",
+    `1. Commit ${DIR}/ with its package-lock.json. In CI, and after a fresh clone, run \`${cmd().install}\` (init already installed it here), then \`${cmd().check}\` in CI.`,
+    `2. Fix the findings, or turn a rule down for now with \`${cmd().run} level <id> warn --reason=…\` (a reviewed decision). \`${cmd().run} level\` lists what is turned down; \`${cmd().run} level <id> error\` sets a rule back.`,
+    found.spec ? "3. Add the x- extensions to the API spec (x-roles, x-list, idempotency…): the spec lint lists what is missing." : `3. Export the API spec to a file, commit it, and set \`spec\` in ${DIR}/project.json (one file: the service the contract tests cover); then add its x- extensions. Regenerate it when routes change.${found.specHelp.length ? found.specHelp.map((h) => `\n   - \`${h.dir}\`: ${h.en}`).join("") : ""}`,
+    `4. When you write contract tests, set \`tests\` in ${DIR}/project.json so the spec lint asks for them.`,
+    `5. Compare your linter configs with the template's: ${refs}.`,
+    lockNow
+      ? `6. After a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock.`
+      : `6. Before the first release, run \`${cmd().lock}\` once and commit ${DIR}/locks/. From then on, after a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock.`,
+    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found).how.map((h) => `\n   - ${h}`).join("")}\n   After the tests in CI, run \`${cmd().run} tests\`. Once they pass on the default branch, run \`${cmd().run} tests --update\` there and commit ${DIR}/locks/tests.lock; from then on a recorded test that stops running fails the check.`,
+    ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
+    "",
+  ].join("\n");
+  // The console gets plain text; the Markdown is for reading in the repo.
+  const text = consoleText(
+    [
+      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState()})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lock}`]], ["API spec", found.spec ?? ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
+      warned.length === 0
+        ? ["Rule levels", [["", "no findings: every rule is at error"]]]
+        : ["Findings", [["at error", warned.map(([id, n]) => `${id} (${String(n)})`).join(", ")]], `Listed at error in ${DIR}/levels.json, so the check fails until they are fixed or turned down. To defer some:\n  ${deferCommand(warned.map(([id]) => id))}`],
+    ],
+    [
+      install ? `commit ${DIR}/ with its package-lock.json (already installed here)` : `npm --prefix ${DIR} install (writes package-lock.json), then commit ${DIR}/ with it`,
+      `in CI and after a fresh clone: ${cmd().install}, then ${cmd().check}`,
+      `fix the findings, or turn rules down with ${cmd().run} level (a reason is required)`,
+      found.spec ? "add the x- extensions to the API spec" : `export the API spec to a file and set spec in ${DIR}/project.json (how, per service: ${DIR}/ADOPTION.md)`,
+      lockNow
+        ? `after a migration merges into the default branch: ${cmd().lock} (CI on that branch)`
+        : `before the first release: ${cmd().lock}, then run it in CI after each merge into the default branch`,
+      `make the tests write their reports and run ${cmd().run} tests after them (BE-026: ${DIR}/ADOPTION.md, step 7)`,
+    ],
+    `${DIR}/ADOPTION.md`,
+  );
+  return { en, text };
+}
+
+const lockState = () => (lockNow ? "locked as the baseline" : "not locked: run lock before the first release");
+
+// Plain-text summary for the terminal: labelled sections, a short to-do list,
+// the notes, and where the full report is.
+function consoleText(sections, todo, report) {
+  const width = Math.max(...sections.flatMap(([, rows]) => rows.map(([k]) => k.length)));
+  const out = [""];
+  for (const [title, rows, footer] of sections) {
+    out.push(title);
+    // A list value gets one item per line, aligned under the first.
+    for (const [k, v] of rows) [v].flat().forEach((item, i) => out.push(`  ${(i ? "" : k).padEnd(width)}  ${item}`));
+    if (footer) out.push(`  ${footer}`);
+    out.push("");
+  }
+  if (todo.length) out.push("Next", ...todo.map((t, i) => `  ${String(i + 1)}. ${t}`), "");
+  if (notes.length) out.push("Notes", ...notes.map((n) => `  - ${n}`), "");
+  out.push(`Full report: ${report}`);
+  return out.join("\n").replaceAll("`", "");
+}
+
+// --- upgrading a project init set up before ------------------------------------
+
+// A level init wrote (its reason is generated), as opposed to one a person wrote.
+const moves = []; // [from, to] relative to the target: an older layout moving into .style/
+const removals = []; // an older layout's template files, relative to the target
+
+function planUpgrade() {
+  const legacy = !existsSync(inTarget(`${DIR}/project.json`)) && existsSync(inTarget("rules/project.json"));
+  if (!legacy && !existsSync(inTarget(`${DIR}/project.json`))) fail(`init --upgrade: ${target} has no ${DIR}/project.json; set it up with init first.`);
+  const projRel = legacy ? "rules/project.json" : `${DIR}/project.json`;
+  const proj = JSON.parse(readFileSync(inTarget(projRel), "utf8"));
+  if (proj.template) fail("init --upgrade: that is the template itself.");
+  proj.kind ??= existsSync(inTarget("style.mk")) ? "existing" : "skeleton";
+  const existing = proj.kind === "existing";
+
+  if (legacy) {
+    // An older init wrote rules/, tooling/, style.mk and locks beside the
+    // migrations: the project's decisions move into .style/, the rest goes.
+    const prot = JSON.parse(readFileSync(inTarget("rules/protected.json"), "utf8"));
+    const keep = prot.paths.filter((p) => !/^(rules|tooling)\/\*\*$|^style\.mk$|^AGENTS\.md$|migrations\.lock$|\.lock$/.test(p));
+    const protectedPaths = [...new Set([`${DIR}/**`, ".claude/settings.json", SKILL_PATH, ...keep])];
+    planStyleDir({ ...proj }, {
+      gates: existing ? { check: `${STYLE_BIN} check` } : { check: "make check", "test-db": "make test-db" },
+      protectedPaths,
+    });
+    // A CODEOWNERS the older init wrote (its header says so) follows the new paths;
+    // one a person wrote is theirs.
+    const owners = inTarget("CODEOWNERS");
+    if (existsSync(owners) && readFileSync(owners, "utf8").includes("# Generated from rules/protected.json")) {
+      const lines = ["# Changes to what passing means need a review from the rules owners.", `# Generated from ${DIR}/protected.json; keep the two in step. Replace the team placeholder.`];
+      for (const p of protectedPaths) lines.push(`${p.startsWith("**") ? p : `/${p}`} @your-org/backend-rules`);
+      plan("CODEOWNERS", `${lines.join("\n")}\n`, true);
+      const i = notes.findIndex((n) => n.startsWith("Add to CODEOWNERS"));
+      if (i >= 0) notes.splice(i, 1);
+    }
+    writes.splice(writes.findIndex((w) => w.rel === `${DIR}/levels.json`), 1);
+    if (existsSync(inTarget("rules/levels.json"))) moves.push(["rules/levels.json", `${DIR}/levels.json`]);
+    if (existsSync(inTarget("rules/ADOPTION.md"))) moves.push(["rules/ADOPTION.md", `${DIR}/ADOPTION.md`]);
+    if (existsSync(inTarget("rules/ADOPTION.zh-CN.md"))) removals.push("rules/ADOPTION.zh-CN.md");
+    for (const d of [proj.migrations ?? []].flat()) {
+      const old = path.join(path.dirname(d), `${path.basename(d)}.lock`);
+      if (existsSync(inTarget(old))) moves.push([old, `${DIR}/locks/${d}.lock`]);
+    }
+    removals.push("rules", ...(existing ? ["tooling", "style.mk"] : []));
+    if (!existing) notes.push("A project made from an older skeleton keeps its tooling/ and Makefile: run init on an empty directory and compare.");
+  }
+
+  // Migrations directories that appeared since are added, and locked as a
+  // baseline if the project locks its migrations already.
+  const cur = [proj.migrations ?? []].flat();
+  const added = existing ? [detect(target).migrations ?? []].flat().filter((d) => !cur.includes(d)) : [];
+  if (added.length > 0 || legacy) {
+    const all = [...cur, ...added];
+    proj.migrations = all.length === 0 ? null : all.length === 1 ? all[0] : all;
+    const i = writes.findIndex((w) => w.rel === `${DIR}/project.json`);
+    if (i >= 0) writes.splice(i, 1);
+    plan(`${DIR}/project.json`, json({ ...proj, $comment: PROJECT_COMMENT }), true);
+  }
+  if (!legacy && opt("source")) {
+    const p = JSON.parse(readFileSync(inTarget(`${DIR}/package.json`), "utf8"));
+    p.dependencies[PKG_JSON.name] = SOURCE;
+    plan(`${DIR}/package.json`, json(p), true);
+  }
+  planAgents();
+  planHook();
+  planSkill();
+  planScripts();
+  globalThis.upgradeState = { legacy, added, locking: legacy || isLocking() };
+}
+
+// The project locks its migrations once any lock is recorded.
+function isLocking() {
+  const dir = inTarget(`${DIR}/locks`);
+  const any = (d) => readdirSync(d, { withFileTypes: true }).some((e) => (e.isDirectory() ? any(path.join(d, e.name)) : e.name.endsWith(".lock")));
+  return existsSync(dir) && any(dir);
+}
+
+function finishUpgrade() {
+  const { legacy, added, locking } = globalThis.upgradeState;
+  for (const [from, to] of moves) {
+    mkdirSync(path.dirname(inTarget(to)), { recursive: true });
+    renameSync(inTarget(from), inTarget(to));
+  }
+  for (const r of removals) rmSync(inTarget(r), { recursive: true, force: true });
+  // A project that locks already: new directories' migrations are history now.
+  // Existing locks aren't touched.
+  if (locking) for (const d of added) runScript("check-migrations", [d, "--update", "--all-rules"]);
+  if (legacy || opt("source")) installStyle();
+
+  // Only levels init wrote move; a person's are left alone.
+  const measured = measure();
+  const levelsFile = inTarget(`${DIR}/levels.json`);
+  const levels = existsSync(levelsFile) ? JSON.parse(readFileSync(levelsFile, "utf8")) : { $comment: LEVELS_COMMENT };
+  // A level an older init wrote goes once its rule passes; nothing is turned
+  // down: a rule failing at error is reported, and deferring it is a person's call.
+  const raised = [];
+  for (const [id, v] of Object.entries(levels)) {
+    if (id.startsWith("$") || !GENERATED.test(String(v.reason ?? ""))) continue;
+    if (!measured.has(id)) {
+      delete levels[id];
+      raised.push(id);
+    }
+  }
+  const failing = [...measured].sort().filter(([id]) => !levels[id] || levels[id].level === "error");
+  // A newly failing rule is listed at error with its count, like init does.
+  const rules = JSON.parse(read("rules/rules.json")).rules;
+  Object.assign(levels, measuredLevels(new Map(failing.filter(([id]) => !levels[id])), (id) => Boolean(rules[id]), today, "the rules were upgraded"));
+  writeFileSync(levelsFile, json(sortLevels(levels)));
+
+  const list = (xs) => xs.map((x) => `\`${x}\``).join(", ");
+  const en = [
+    "# Upgrading the backend rules",
+    "",
+    `Written by style-template ${PKG_JSON.version}'s upgrade on ${today}.`,
+    "",
+    "## What changed",
+    "",
+    ...(legacy ? [`- Moved the older layout into ${DIR}/: project.json, levels.json, the locks (${String(moves.filter(([, t]) => t.includes("/locks/")).length)}); removed ${list(removals)}.`] : []),
+    `- New migrations directories${locking ? ", locked as a baseline" : " (not locked: the project doesn't lock its migrations yet)"}: ${added.length ? list(added) : "none"}.`,
+    `- Back at error (no findings left): ${raised.length ? raised.join(", ") : "none"}.`,
+    `- Failing at error: ${failing.length ? `${failing.map(([id, n]) => `${id} (${String(n)})`).join(", ")}. Fix them, or defer some: \`${deferCommand(failing.map(([id]) => id))}\` (all at once: \`${baselineCommand()}\`)` : "none"}.`,
+    "- Kept: the project's layout and every level a person wrote.",
+    ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
+    "",
+  ].join("\n");
+  // The reports are English only; an older init's or upgrade's Chinese copies go.
+  writeFileSync(inTarget(`${DIR}/UPGRADE.md`), en);
+  rmSync(inTarget(`${DIR}/UPGRADE.zh-CN.md`), { force: true });
+  rmSync(inTarget(`${DIR}/ADOPTION.zh-CN.md`), { force: true });
+  console.log(
+    consoleText(
+      [
+        [
+          "Changed",
+          [
+            ...(legacy ? [["layout", `moved into ${DIR}/`]] : []),
+            ["new migrations", added.length ? added.join(", ") : "none"],
+            ["back at error", raised.length ? raised.join(", ") : "none"],
+            ["failing at error", failing.length ? failing.map(([id, n]) => `${id} (${String(n)})`).join(", ") : "none"],
+          ],
+        ],
+      ],
+      [],
+      `${DIR}/UPGRADE.md`,
+    ),
+  );
+}
+
+// --- run (last, so every constant above is defined) ---------------------------
+
+const QUIET = /^(\.git|\.gitignore|README.*|LICENSE.*|\.DS_Store)$/;
+const entries = existsSync(target) ? readdirSync(target) : [];
+const isNew = entries.every((n) => QUIET.test(n));
+const setUp = existsSync(inTarget(`${DIR}/project.json`)) || existsSync(inTarget("rules/project.json"));
+if (!upgrade && setUp)
+  fail(
+    `init: ${target} was set up before.\n  A newer template:            ${STYLE_BIN} upgrade\n  Start the rule levels over:  ${STYLE_BIN} level --baseline (failing rules listed at error)\n  Fix what init detected:      edit ${DIR}/project.json`,
+  );
+
+if (upgrade) planUpgrade();
+else if (isNew) await planNew();
+else planExisting();
+
+// Stop before writing anything if a file is in the way.
+const clashes = writes.filter((w) => !w.merge && existsSync(inTarget(w.rel))).map((w) => w.rel);
+if (clashes.length > 0) fail(`init: these files already exist in ${target}; move them aside or merge by hand:\n  ${clashes.join("\n  ")}`);
+
+if (dryRun) {
+  console.log(`init (dry run): ${upgrade ? "upgrade of" : isNew ? "new" : "existing"} project at ${target}. Would write:`);
+  for (const w of writes) console.log(`  ${w.rel}${w.merge ? " (merged)" : ""}`);
+  for (const [f, t] of moves) console.log(`  move ${f} → ${t}`);
+  for (const r of removals) console.log(`  remove ${r}`);
+  for (const n of notes) console.log(`note: ${n}`);
+  process.exit(0);
+}
+
+for (const w of writes) {
+  const dest = inTarget(w.rel);
+  mkdirSync(path.dirname(dest), { recursive: true });
+  if (w.from) cpSync(w.from, dest);
+  else writeFileSync(dest, w.content);
+}
+console.log(`init: wrote ${String(writes.length)} files to ${target}.`);
+
+if (upgrade) finishUpgrade();
+else if (isNew) finishNew();
+else finishExisting();

@@ -1,0 +1,8 @@
+id: BE-006-ts-fk
+language: TypeScript
+severity: error
+message: "BE-006: adding a foreign key validates every row while locking both tables. Add it NOT VALID with sql`ALTER TABLE ... ADD CONSTRAINT ... NOT VALID` and VALIDATE it in the next migration."
+files:
+  - "**/migrations/**"
+rule:
+  pattern: $S.addForeignKeyConstraint($$$)

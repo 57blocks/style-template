@@ -1,0 +1,34 @@
+id: BE-002-java
+language: Java
+severity: error
+message: "BE-002: never build SQL from strings. Use bind parameters: jdbc.sql(\"... WHERE id = :id\").param(\"id\", id)."
+rule:
+  kind: method_invocation
+  has:
+    field: name
+    regex: "^(query|queryForList|queryForObject|queryForMap|update|execute|sql|createQuery|createNativeQuery)$"
+  all:
+    - has:
+        field: arguments
+        has:
+          any:
+            # Concatenation with a variable or call. "a" + "b" and a constant
+            # SQL fragment (an UPPER_CASE name, e.g. REGION_SCOPE_SQL + "...")
+            # are not holes and must not match.
+            - kind: binary_expression
+              has:
+                stopBy: end
+                any:
+                  - kind: identifier
+                    not:
+                      regex: "^[A-Z][A-Z0-9_]*$"
+                  - kind: method_invocation
+                  - kind: field_access
+                    not:
+                      has:
+                        field: field
+                        regex: "^[A-Z][A-Z0-9_]*$"
+            - kind: method_invocation
+              has:
+                field: name
+                regex: "^(format|formatted)$"

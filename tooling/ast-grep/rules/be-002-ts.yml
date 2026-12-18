@@ -1,0 +1,58 @@
+id: BE-002-ts
+language: TypeScript
+severity: error
+message: "BE-002: never build SQL from strings. Pass values as bind parameters: pool.query(\"... WHERE id = $1\", [id]). Where SQL can take no parameters (DDL such as CREATE SUBSCRIPTION, or a migration's generated column list), say why the text is safe in a `// BE-002: <reason>` comment right above the statement."
+rule:
+  kind: call_expression
+  # A statement preceded by `// BE-002: <reason>` was checked by a person: DDL
+  # takes no bind parameters, so a value there is escaped or built from
+  # constants. The reason must not be empty.
+  not:
+    inside:
+      stopBy: end
+      any:
+        - kind: expression_statement
+        - kind: lexical_declaration
+        - kind: return_statement
+      follows:
+        stopBy:
+          not:
+            kind: comment
+        kind: comment
+        regex: "BE-002:\\s*\\S"
+  # Every library's way to send SQL text as it is: pg and mysql2 (query,
+  # execute), Knex (raw, whereRaw, orderByRaw, …), Kysely and Drizzle (sql.raw,
+  # sql.lit), postgres.js (unsafe), Sequelize (literal), TypeORM's query builder
+  # (where, andWhere, orWhere, having), Prisma (Prisma.raw, $queryRawUnsafe).
+  # Tagged templates (sql`…`, Prisma's $queryRaw`…`) bind their values: safe.
+  has:
+    field: function
+    regex: "\\.(query|execute|raw|lit|unsafe|whereRaw|orWhereRaw|andWhereRaw|havingRaw|orHavingRaw|orderByRaw|groupByRaw|joinRaw|where|andWhere|orWhere|having|andHaving|orHaving|\\$queryRawUnsafe|\\$executeRawUnsafe)$|(^|\\.)literal$"
+  all:
+    - has:
+        field: arguments
+        has:
+          any:
+            # A substitution other than a constant SQL fragment (UPPER_CASE).
+            - kind: template_string
+              has:
+                kind: template_substitution
+                not:
+                  regex: "^\\$\\{\\s*[A-Z][A-Z0-9_]*\\s*\\}$"
+            # Concatenation with a variable or call; "a" + "b" and constant SQL
+            # fragments (UPPER_CASE names) must not match. Only `+` concatenates:
+            # tree-sitter reads a generic tagged template (Kysely's
+            # sql<string>`…`) as the comparisons sql < string > `…`.
+            - kind: binary_expression
+              all:
+                - has:
+                    field: operator
+                    regex: "^\\+$"
+                - has:
+                    stopBy: end
+                    any:
+                      - kind: identifier
+                        not:
+                          regex: "^[A-Z][A-Z0-9_]*$"
+                      - kind: call_expression
+                      - kind: member_expression

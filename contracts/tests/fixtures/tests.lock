@@ -1,0 +1,23 @@
+{
+  "$comment": "BE-026 fixture: what the reports beside it are checked against. In each stack one locked test runs, one is gone from the report and one is skipped; verify expects exactly the last two as findings. clean.lock locks only the tests that still run.",
+  "go": [
+    "example.com/fixture/orders::TestCreateOrder",
+    "example.com/fixture/orders::TestDeletedOrder",
+    "example.com/fixture/orders::TestSkippedOrder"
+  ],
+  "java": [
+    "com.example.order.OrderTest::createsOrder()",
+    "com.example.order.OrderTest::deletedTest()",
+    "com.example.order.OrderTest::skippedTest()"
+  ],
+  "python": [
+    "tests.test_orders::test_create_order",
+    "tests.test_orders::test_deleted",
+    "tests.test_orders::test_skipped[parent]"
+  ],
+  "ts": [
+    "stacks/ts/test/orders.test.ts::orders::creates an order",
+    "stacks/ts/test/orders.test.ts::orders::deleted test",
+    "stacks/ts/test/orders.test.ts::skipped test"
+  ]
+}

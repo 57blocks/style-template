@@ -1,0 +1,6 @@
+{
+  "go": ["example.com/fixture/orders::TestCreateOrder"],
+  "java": ["com.example.order.OrderTest::createsOrder()"],
+  "python": ["tests.test_orders::test_create_order"],
+  "ts": ["stacks/ts/test/orders.test.ts::orders::creates an order"]
+}

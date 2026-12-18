@@ -1,0 +1,59 @@
+id: BE-006-ts-sequelize
+language: TypeScript
+severity: error
+message: "BE-006: this Sequelize migration step locks a live table. Build indexes with { concurrently: true } outside a transaction; add a column nullable (or with a defaultValue) and set NOT NULL through a CHECK ... NOT VALID constraint you VALIDATE; add foreign keys NOT VALID with queryInterface.sequelize.query, then VALIDATE."
+files:
+  - "**/migrations/**"
+utils:
+  args-have-not-null:
+    has:
+      field: arguments
+      has:
+        stopBy: end
+        kind: pair
+        regex: "^allowNull:\\s*false$"
+rule:
+  kind: call_expression
+  any:
+    # An index built without CONCURRENTLY blocks writes.
+    - all:
+        - has:
+            field: function
+            regex: "\\.addIndex$"
+        - not:
+            has:
+              field: arguments
+              has:
+                stopBy: end
+                kind: property_identifier
+                regex: "^concurrently$"
+    # NOT NULL on an existing column scans the table.
+    - all:
+        - has:
+            field: function
+            regex: "\\.changeColumn$"
+        - matches: args-have-not-null
+    # A new NOT NULL column with no default fails on any row.
+    - all:
+        - has:
+            field: function
+            regex: "\\.addColumn$"
+        - matches: args-have-not-null
+        - not:
+            has:
+              field: arguments
+              has:
+                stopBy: end
+                kind: property_identifier
+                regex: "^defaultValue$"
+    # A foreign key constraint validates every row.
+    - all:
+        - has:
+            field: function
+            regex: "\\.addConstraint$"
+        - has:
+            field: arguments
+            has:
+              stopBy: end
+              kind: string_fragment
+              regex: "(?i)^foreign key$"

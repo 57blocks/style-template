@@ -1,0 +1,3 @@
+{
+  "$comment": "Per-project rule levels. A rule not listed is at error. warn reports without failing; off doesn't check. Anything below error needs a reason; `until` (YYYY-MM-DD) brings the rule back to error after that date. Read by the spec lint, the jobs check and the migration lock; the template's own verify ignores it (--all-rules). Protected: a change is a reviewed decision. Example: { \"BE-024\": { \"level\": \"warn\", \"reason\": \"One admin, no concurrent tree writes yet.\", \"until\": \"2027-03-31\" } }"
+}

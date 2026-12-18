@@ -1,0 +1,18 @@
+id: STY-007-python
+language: Python
+severity: error
+message: "STY-007: read environment variables only in the config module. Add a field there and pass the value in. Example: app/config.py → load_settings"
+rule:
+  any:
+    - pattern: os.getenv($$$)
+    - pattern: os.environ[$KEY]
+    - pattern: os.environ.get($$$)
+ignores:
+  - "**/config/**"
+  - "**/config.*"
+  # Tests may read their database URL from the environment.
+  - "**/*_test.go"
+  - "**/tests/**"
+  - "**/test/**"
+  - "**/*.test.ts"
+  - "**/src/test/**"

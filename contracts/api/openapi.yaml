@@ -1,0 +1,258 @@
+# The API every stack's golden service implements. tooling/scripts/check-api-tests.mjs
+# reads it: each list operation (x-list: true) needs a query-budget test (BE-008)
+# and each write operation (post/put/patch/delete) an idempotency test (BE-009),
+# in every stack, named by operationId.
+openapi: 3.1.0
+info:
+  title: Orders
+  version: 1.0.0
+# BE-017: every operation needs a caller unless it says otherwise with
+# `security: []` and an x-public-reason. Every route the service serves is here.
+# BE-019: every operation lists the roles it requires in x-roles; [] means any
+# authenticated caller. A caller without them gets 403.
+# BE-020: an operation with x-row-scope shows only rows whose attribute lies in
+# the caller's scope: any of the caller's values, or below one of them in the
+# attribute's hierarchy (a table of value → parent). A caller without the
+# attribute sees nothing.
+security:
+  - caller: []
+components:
+  securitySchemes:
+    caller:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: >
+        Stand-in for the authenticated caller; a real service uses its auth
+        scheme. The caller's roles come in X-User-Roles (comma-separated) and
+        the regions they are responsible for in X-User-Region (comma-separated).
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      x-roles: []
+      x-list: true
+      # BE-018: only the caller's own orders.
+      x-owner-scoped: true
+      # BE-016: every list operation is paged by a bounded limit and a cursor.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: after, in: query, description: "Cursor: the nextAfter of the previous page", schema: { type: integer, minimum: 0 } }
+      responses:
+        "200": { description: "A page of orders with their items: {items, nextAfter}; nextAfter is null on the last page" }
+        "400": { description: limit or after out of range }
+    post:
+      operationId: createOrder
+      x-roles: []
+      # How long an Idempotency-Key is honoured (ISO 8601). Keys are scoped to
+      # the caller (BE-013); a cleanup job releases them after this (BE-014).
+      x-idempotency-ttl: PT24H
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId]
+              properties:
+                customerId: { type: integer }
+      responses:
+        "201": { description: Created, or the order an earlier request with the same key and body created }
+        "400": { description: Missing Idempotency-Key header or invalid body }
+        "401": { description: No caller (X-User-Id) }
+        "422": { description: The Idempotency-Key was already used with a different body }
+  /payments:
+    post:
+      operationId: recordPayment
+      description: >
+        Record a payment the payment processor reports for an order. The
+        processor retries until it gets an answer, so the same report can
+        arrive many times, also at once: it is recorded once per paymentRef.
+      x-roles: [payment-processor]
+      # BE-023: deduplicated on a field of the request, not on an
+      # Idempotency-Key: the processor's own reference identifies the payment.
+      x-idempotency: natural
+      x-natural-key: paymentRef
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentRef, orderId, amount]
+              properties:
+                paymentRef: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+                orderId: { type: integer }
+                amount: { type: integer, minimum: 1 }
+      responses:
+        "201": { description: Recorded }
+        "200": { description: Already recorded with the same order and amount; the same payment }
+        "400": { description: Invalid body }
+        "401": { description: No caller }
+        "403": { description: The caller lacks the payment-processor role }
+        "404": { description: No such order }
+        "409": { description: The paymentRef was already recorded for another order or amount }
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      x-roles: []
+      x-owner-scoped: true
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: The order }
+        "401": { description: No caller }
+        "404": { description: "No such order, or not the caller's: the same answer, so ids can't be probed" }
+  /admin/orders/{id}:
+    get:
+      operationId: adminGetOrder
+      description: Any caller's order, for support staff. Not owner-scoped, so it needs a role.
+      x-roles: [admin]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: The order }
+        "401": { description: No caller }
+        "403": { description: The caller lacks the admin role }
+        "404": { description: No such order }
+  /support/orders/{id}:
+    get:
+      operationId: supportGetOrder
+      description: An order of a region the support agent covers, or a sub-region of one.
+      x-roles: [support]
+      x-row-scope: { attribute: region, hierarchy: regions }
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: The order }
+        "401": { description: No caller }
+        "403": { description: The caller lacks the support role }
+        "404": { description: "No such order, or not in the caller's region: the same answer" }
+  /admin/regions:
+    get:
+      operationId: listRegions
+      description: >
+        The regions a region admin covers and every region below them, ordered
+        by code, each with its parent. Covered regions are listed (read-only
+        to the caller, BE-022); regions outside the subtree never are.
+      x-roles: [region-admin]
+      x-list: true
+      # BE-020: rows are regions; a region is in scope if it lies in the
+      # caller's subtree. No X-User-Region means an empty list, not everything.
+      x-row-scope: { attribute: region, hierarchy: regions }
+      # BE-016: keyset paging. The cursor is opaque: it encodes the sort and the
+      # last row's sort key, so a cursor from one sort is refused by another.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: after, in: query, description: "Opaque cursor: the nextAfter of the previous page, with the same sort", schema: { type: string, maxLength: 200 } }
+        # x-sort: the lint asks for a test that every order pages correctly.
+        - { name: sort, in: query, x-sort: true, description: "code or parent (then code); a leading - reverses the order", schema: { type: string, enum: [code, -code, parent, -parent], default: code } }
+        # BE-020: a filter narrows the caller's scope, never widens it. Children
+        # of a region outside the scope are an empty list, the same as children
+        # of a region that doesn't exist.
+        # x-filter names the kind of filter, so the lint asks for the test that fits it.
+        - { name: parent, in: query, x-filter: children, description: "Only the direct sub-regions of this region", schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,30}$" } }
+        - { name: q, in: query, x-filter: search, description: "Only regions whose code contains this text, case ignored, matched literally", schema: { type: string, minLength: 1, maxLength: 30 } }
+        - name: depth
+          in: query
+          x-filter: depth
+          description: >
+            Only regions at most this many levels below a covered region (0 =
+            the covered regions themselves). Not with parent.
+          schema: { type: integer, minimum: 0, maximum: 10 }
+      responses:
+        "200": { description: "A page of regions: {items: [{code, parent}], nextAfter}; nextAfter is null on the last page" }
+        "400": { description: limit or after out of range }
+        "401": { description: No caller }
+        "403": { description: The caller lacks the region-admin role }
+  /admin/root-regions/{code}:
+    put:
+      operationId: putRootRegion
+      description: >
+        Create a top-level region. Only a region-root-admin may: region admins
+        work strictly below the regions they cover, so none can add a root.
+        Create-only: a code that already exists under a parent is 409, never
+        moved to the top (moves are putRegion's).
+      x-roles: [region-root-admin]
+      # BE-023: repeating the PUT leaves the same root.
+      x-idempotency: natural
+      # BE-021/BE-024: writes the regions tree at its roots, inside the tree lock.
+      x-tree: { table: regions, roots: true }
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,30}$" } }
+      responses:
+        "200": { description: Already a top-level region }
+        "201": { description: Created }
+        "400": { description: Invalid code }
+        "401": { description: No caller }
+        "403": { description: The caller lacks the region-root-admin role }
+        "409": { description: The code exists under a parent }
+    delete:
+      operationId: deleteRootRegion
+      description: >
+        Delete a top-level region with no sub-regions and no orders. Only a
+        region-root-admin may; a code that isn't a top-level region is 404 here
+        (sub-regions are deleteRegion's, inside a region admin's scope).
+      x-roles: [region-root-admin]
+      # BE-023: a repeat is 404 and changes nothing.
+      x-idempotency: natural
+      x-tree: { table: regions, roots: true }
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+        "401": { description: No caller }
+        "403": { description: The caller lacks the region-root-admin role }
+        "404": { description: "Not a top-level region, or doesn't exist (also on a repeat): the same answer" }
+        "409": { description: The region still has sub-regions or orders }
+  /admin/regions/{code}:
+    put:
+      operationId: putRegion
+      description: >
+        Create the region under parent, or move it there. A region admin works
+        only strictly below the regions they cover: the region and its new
+        parent must both lie in that subtree, and the covered regions
+        themselves can't be changed.
+      x-roles: [region-admin]
+      # BE-023: PUT is idempotent by its semantics, no Idempotency-Key needed.
+      x-idempotency: natural
+      # BE-022: writes are confined to the caller's subtree.
+      x-write-scope: { attribute: region, hierarchy: regions }
+      # BE-021: the regions tree stays a tree, also under concurrent writes (BE-024).
+      x-tree: regions
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,30}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parent]
+              properties:
+                parent: { type: string }
+      responses:
+        "200": { description: Moved, or already there }
+        "201": { description: Created }
+        "400": { description: Invalid code or body }
+        "401": { description: No caller }
+        "403": { description: The caller lacks the region-admin role }
+        "404": { description: "The region or the parent is outside the caller's scope (or doesn't exist): the same answer" }
+        "409": { description: The move would make the region its own ancestor }
+    delete:
+      operationId: deleteRegion
+      description: Delete a region with no sub-regions and no orders, strictly below the caller's regions.
+      x-roles: [region-admin]
+      x-idempotency: natural
+      x-write-scope: { attribute: region, hierarchy: regions }
+      x-tree: regions
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+        "401": { description: No caller }
+        "403": { description: The caller lacks the region-admin role }
+        "404": { description: "Outside the caller's scope, or doesn't exist (also on a repeat): the same answer" }
+        "409": { description: The region still has sub-regions or orders }

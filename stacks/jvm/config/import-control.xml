@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<!DOCTYPE import-control PUBLIC "-//Checkstyle//DTD ImportControl Configuration 1.4//EN"
+  "https://checkstyle.org/dtds/import_control_1_4.dtd">
+<!-- BE-001: controllers (order.web, region.web, payment.web) call services, never repositories or JDBC/JPA. -->
+<import-control pkg="com.example" strategyOnMismatch="allowed">
+  <subpackage name="region">
+    <subpackage name="web" strategyOnMismatch="allowed">
+      <disallow pkg="com.example.region.repository"/>
+      <disallow pkg="org.springframework.jdbc"/>
+      <disallow pkg="java.sql"/>
+    </subpackage>
+  </subpackage>
+  <subpackage name="payment">
+    <subpackage name="web" strategyOnMismatch="allowed">
+      <disallow pkg="com.example.payment.repository"/>
+      <disallow pkg="org.springframework.jdbc"/>
+      <disallow pkg="java.sql"/>
+    </subpackage>
+  </subpackage>
+  <subpackage name="order">
+    <subpackage name="web" strategyOnMismatch="allowed">
+      <disallow pkg="com.example.order.repository"/>
+      <disallow pkg="org.springframework.jdbc"/>
+      <disallow pkg="java.sql"/>
+      <disallow pkg="jakarta.persistence"/>
+    </subpackage>
+  </subpackage>
+</import-control>

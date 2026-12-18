@@ -1,0 +1,9 @@
+id: STY-010-python
+language: Python
+severity: error
+message: "STY-010: a TODO must name a ticket, like TODO(ABC-123): ... Open a ticket or remove the TODO."
+rule:
+  kind: comment
+  regex: "^\\s*(//|#|/\\*)\\s*TODO\\b"
+  not:
+    regex: "TODO\\([A-Z][A-Z0-9]+-[0-9]+\\)"

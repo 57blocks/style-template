@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.order.OrderTest" tests="3" skipped="1" failures="1" errors="0">
+  <properties/>
+  <testcase name="createsOrder()" classname="com.example.order.OrderTest" time="0.1">
+    <failure message="expected 1" type="org.opentest4j.AssertionFailedError">a failed test still ran</failure>
+  </testcase>
+  <testcase name="skippedTest()" classname="com.example.order.OrderTest" time="0">
+    <skipped/>
+  </testcase>
+  <testcase name="newTest()" classname="com.example.order.OrderTest" time="0.1"/>
+</testsuite>

@@ -1,0 +1,40 @@
+{
+  "name": "style-template",
+  "version": "0.1.0",
+  "description": "Code rules for AI-written backend code, with checks a project runs: `style check`.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "style": "tooling/scripts/cli.mjs"
+  },
+  "files": [
+    "tooling/",
+    "rules/",
+    "contracts/",
+    "stacks/",
+    "docs/",
+    "README.md",
+    "README.zh-CN.md",
+    "AGENTS.md",
+    ".claude/skills/",
+    ".gitignore",
+    "!stacks/jvm/build/",
+    "!**/.gradle/",
+    "!**/.venv/",
+    "!**/dist/",
+    "!**/dist-test/",
+    "!**/__pycache__/"
+  ],
+  "workspaces": [
+    "stacks/ts"
+  ],
+  "scripts": {
+    "sg": "ast-grep scan",
+    "verify": "node tooling/scripts/verify.mjs"
+  },
+  "dependencies": {
+    "@ast-grep/cli": "0.51.4",
+    "squawk-cli": "2.75.0",
+    "yaml": "2.9.1"
+  }
+}

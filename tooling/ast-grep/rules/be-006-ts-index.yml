@@ -1,0 +1,15 @@
+id: BE-006-ts-index
+language: TypeScript
+severity: error
+message: "BE-006: building an index on an existing table blocks writes until it is done. Use sql`CREATE INDEX CONCURRENTLY IF NOT EXISTS ...` in a migration that runs outside a transaction. An index on a table created in the same migration is fine."
+files:
+  - "**/migrations/**"
+rule:
+  pattern: $S.createIndex($$$)
+  not:
+    inside:
+      kind: program
+      stopBy: end
+      has:
+        stopBy: end
+        pattern: $T.createTable($$$)

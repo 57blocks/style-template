@@ -1,0 +1,9 @@
+id: STY-006-java
+language: Java
+severity: error
+message: "STY-006: log with the SLF4J logger, never System.out/err. Use: private static final Logger log = LoggerFactory.getLogger(X.class); log.info(\"msg {}\", v);"
+rule:
+  any:
+    - pattern: System.out.$M($$$)
+    - pattern: System.err.$M($$$)
+    - pattern: $E.printStackTrace()
