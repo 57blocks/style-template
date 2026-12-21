@@ -61,13 +61,15 @@ tests too.
 
 One to three lines, saying what the code can't: why this way, which constraint
 it meets. It describes the code as it is now: no history ("replaced X", "used
-to"), no dates or anecdotes, no plans ("for now", "until we move to Y"). A doc
-comment claims only what the code enforces.
+to"), no dates or anecdotes, no plans ("for now", "until we move to Y"), no
+rule, ticket or PR ids. A doc comment claims only what the code enforces. A
+reasoned escape (`// BE-002: <reason>`, `// STY-007: <reason>`) is a directive
+the linter reads, not a comment, and keeps its rule id.
 
 - **Flag:** `// increment i`; `// changed by Sam in March to fix the bug`;
-  `// temporary, until the new API`; a doc saying "never null" on a function that
+  `// temporary, until the new API`; `// see BE-009`; a doc saying "never null" on a function that
   can return null.
-- **Fine:** `// ON CONFLICT, not check-then-insert: two retries can race (BE-009)`.
+- **Fine:** `// two retries can race: insert with ON CONFLICT DO NOTHING`.
 
 ## REV-004: A test asserts the exact value
 
