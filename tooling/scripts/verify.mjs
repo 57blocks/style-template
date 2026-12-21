@@ -464,6 +464,20 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     if (existsSync(path.join(fresh, ".style/locks"))) problems.push("init (new): locked the migrations without --lock");
   }
 
+  // Each stack's new Makefile expands with the installed template's pins: every
+  // variable its recipes use is defined, and no tool version comes out empty.
+  // The template isn't installed here (--no-install), so TOOLCHAIN points at ours.
+  const pinned = { go: [], python: [`ruff@${PINS.ruff}`, `import-linter==${PINS["import-linter"]}`], ts: [], jvm: [PINS["gradle-image"]] };
+  for (const [stack, wants] of Object.entries(pinned)) {
+    const dir = mkdtempSync(path.join(tmpdir(), `init-mk-${stack}-`));
+    const ri = init(dir, [`--stack=${stack}`]);
+    const m = run("make", ["-n", "fmt", "check", "test-db", `TOOLCHAIN=${path.join(ROOT, "rules/toolchain.json")}`], dir);
+    const out = `${m.stdout}${m.stderr}`;
+    const missing = wants.filter((w) => !out.includes(w));
+    if (ri.status !== 0 || m.status !== 0 || missing.length > 0 || /ruff@\s|==\s|\$\(/.test(out))
+      problems.push(`init (new ${stack}): its Makefile doesn't expand to pinned tools (missing ${missing.join(", ") || "nothing"}):\n${out.trim().slice(0, 400)}`);
+  }
+
   const old = mkdtempSync(path.join(tmpdir(), "init-old-"));
   const mk = (f, text = "{}\n") => {
     mkdirSync(path.dirname(path.join(old, f)), { recursive: true });

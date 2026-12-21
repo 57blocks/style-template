@@ -316,20 +316,32 @@ async function planNew() {
 }
 
 // The template's targets for one stack, calling the installed template for the rest.
+// The variables a stack's fmt, check and test-db recipes use.
+const SKELETON_VARS = new Set(["TOOLCHAIN", "pin", "RUFF_VERSION", "IMPORT_LINTER", "GRADLE_IMAGE", "GOLANGCI_LINT", "RUFF", "DOCKER_GRADLE", "GRADLE", "DB_URL", "DB_LOGIN", "JDBC_URL"]);
+
 function skeletonMakefile(stack) {
   const mk = read("Makefile");
   const block = (name) => mk.match(new RegExp(`^${name}:\\n((?:\\t.*\\n)+)`, "m"))?.[1] ?? "";
-  const header = mk.split("\n").filter((l) => /^(GOLANGCI_LINT|RUFF|GRADLE|DB_URL)\b/.test(l));
-  return `# Made by style-template's init. The stack's own targets, and the template's
-# checks through ${STYLE_BIN} (installed by \`npm --prefix ${DIR} ci\`).
+  // The template's tool and database variables, each with its continuation
+  // lines; the versions come from the toolchain.json of the installed template.
+  const defs = mk.match(/^[A-Za-z_]+ *[?:]?=(?:[^\n]*\\\n)*[^\n]*/gm) ?? [];
+  const header = defs
+    .filter((d) => SKELETON_VARS.has(d.split(/[ ?:=]/)[0]))
+    .map((d) => (d.startsWith("TOOLCHAIN") ? "TOOLCHAIN     ?= $(STYLE_PKG)/rules/toolchain.json" : d));
+  return `# Made by style-template's init. The stack's own targets, and the
+# template's checks through ${STYLE_BIN}
+# (installed by \`npm --prefix ${DIR} ci\`).
+STYLE_PKG      = $(CURDIR)/${DIR}/node_modules/${PKG_JSON.name}
 ${header.join("\n")}
-STYLE  = ${STYLE_BIN}
-DB     = STYLE_PROJECT=$(CURDIR) ${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/db.sh
-# Test reports for BE-026 (\`$(STYLE) tests\` compares them with ${DIR}/locks/tests.lock).
-REPORTS      = $(CURDIR)/${DIR}/.gates/reports
-GO_TEST_TEXT = node $(CURDIR)/${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/go-test-text.mjs
+STYLE          = ${STYLE_BIN}
+DB             = STYLE_PROJECT=$(CURDIR) $(STYLE_PKG)/tooling/scripts/db.sh
+# Test reports for BE-026 (\`$(STYLE) tests\` compares them with
+# ${DIR}/locks/tests.lock).
+REPORTS        = $(CURDIR)/${DIR}/.gates/reports
+GO_TEST_TEXT   = node $(STYLE_PKG)/tooling/scripts/go-test-text.mjs
 
-.PHONY: fmt check test-db db-up db-down gate-check gate-test-db migrations-lock tests-lock
+.PHONY: fmt check test-db db-up db-down gate-check gate-test-db \\
+  migrations-lock tests-lock
 
 fmt:
 ${block(`fmt-${stack}`)}check:
@@ -340,17 +352,20 @@ db-down:
 \t$(DB) down
 test-db: db-up
 ${block(`test-db-${stack}`)}\t$(STYLE) tests
-# What an agent runs: the same checks with bounded retries (${DIR}/gate-policy.json).
+# What an agent runs: the same checks with bounded retries
+# (${DIR}/gate-policy.json).
 gate-check:
 \t$(STYLE) gate check
 gate-test-db:
 \t$(STYLE) gate test-db
 
-# CI on the default branch only, after a migration is merged: record its checksum (BE-007).
+# CI on the default branch only, after a migration is merged: record its
+# checksum (BE-007).
 migrations-lock:
 \t$(STYLE) lock
 
-# CI on the default branch only, after make test-db: record the tests that ran (BE-026).
+# CI on the default branch only, after make test-db: record the tests that
+# ran (BE-026).
 tests-lock:
 \t$(STYLE) tests --update
 `;
