@@ -88,7 +88,7 @@ init 对新项目和已有项目都适用。对已有项目，它会识别技术
 
 ```bash
 npm run style -- upgrade           # the newest release
-npm run style -- upgrade 0.2.3     # or a given one
+npm run style -- upgrade 0.2.4     # or a given one
 npm run style -- upgrade --dry-run # only say where it would move
 ```
 
