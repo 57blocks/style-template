@@ -763,7 +763,8 @@ function gradleTest(extra) {
   const cwd = path.join(ROOT, "stacks/jvm");
   const r = run("docker", ["run", "--rm", "--network", "styletemplate-net", "-e", `STYLE_TEST_JDBC_URL=${JDBC_URL}`,
     "-v", `${ROOT}:/w`, "-v", "styletemplate-gradle:/home/gradle/.gradle", "-w", "/w/stacks/jvm", PINS["gradle-image"], "gradle", "--no-daemon", "-q", ...extra, "cleanTest", "test"]);
-  const dir = path.join(cwd, "build/test-results/test");
+  // build.gradle.kts sends the broken run's reports to their own directory.
+  const dir = path.join(cwd, extra.includes("-PruntimeFixtures") ? "build/test-results/runtimeFixtures" : "build/test-results/test");
   const xml = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".xml")).map((f) => readFileSync(path.join(dir, f), "utf8")).join("\n") : "";
   const passed = [...xml.matchAll(/tests="(\d+)" skipped="\d+" failures="(\d+)" errors="(\d+)"/g)].reduce((a, m) => a + Number(m[1]) - Number(m[2]) - Number(m[3]), 0);
   return { status: r.status, stdout: { passed, xml }, stderr: r.stderr };

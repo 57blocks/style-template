@@ -36,6 +36,12 @@ tasks.test {
     useJUnitPlatform()
     environment("STYLE_TEST_JDBC_URL", System.getenv("STYLE_TEST_JDBC_URL") ?: "")
     filter { if (runtimeFixtures) includeTestsMatching("*Bad*") else excludeTestsMatching("*Bad*") }
+    // The broken run writes its own reports, so it never replaces the golden
+    // run's, which the tests lock check reads.
+    if (runtimeFixtures) {
+        reports.junitXml.outputLocation = layout.buildDirectory.dir("test-results/runtimeFixtures")
+        reports.html.outputLocation = layout.buildDirectory.dir("reports/tests/runtimeFixtures")
+    }
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
