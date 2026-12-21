@@ -308,7 +308,7 @@ node tooling/scripts/gate.mjs check --reset
   levels.json        暂时调低的规则，附理由和到期日
   gate-policy.json   protected.json
   locks/             每个迁移目录一个锁文件（BE-007），按目录路径存放
-  ADOPTION.md        init 发现了什么（只有英文版）
+  ADOPTION.md        项目现状和需要人来完成的事（只有英文版；每次升级都会重写）
   node_modules/      安装好的模板（被 gitignore 忽略）
 ```
 
@@ -324,7 +324,7 @@ node tooling/scripts/gate.mjs check --reset
 | `style upgrade [version]` | 升级到最新（或指定）的版本（见下文） |
 | `style rules [<id> ...]` | 一条规则及其原因；不带编号时显示 RULES.md 和 REVIEW.md 在哪里 |
 
-要在审查中保护 `.style/`，CODEOWNERS 只需要一行：`/.style/** @your-org/backend-rules`。
+`.style/protected.json` 保护的是决定“什么算通过”的文件：`.style/*.json`、`.style/.gitignore` 和 `.style/locks/**`。ADOPTION.md 和 UPGRADE.md 只是说明，不受保护。要让这些路径的改动必须经过规则负责人审核，把它们加进 CODEOWNERS（`/.style/*.json`、`/.style/.gitignore`、`/.style/locks/`，各自配上 `@your-org/backend-rules`）。只有在 branch protection 或 ruleset 要求 code owner 审核时，CODEOWNERS 才会阻止合并；GitHub 免费套餐下的私有仓库两者都开不了，这时唯一的防线就是保护 hook。
 
 ### 新项目
 
@@ -351,7 +351,7 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 1. 探测技术栈及其源码目录（monorepo 里每个包都算，测试工程不算）、所有迁移目录（包括 `migrations/<数据库>/`）和所有 OpenAPI spec（每个 spec 是 `apis` 中的一项），写进 `.style/project.json`。技术栈靠这些文件识别：go.mod、pyproject.toml（或 Python 代码旁边的 setup.py / requirements.txt）、tsconfig.json、build.gradle(.kts) 或 pom.xml；纯 JavaScript 不在覆盖范围内。迁移靠文件名识别：`V1__x.sql`、`0001_x.sql`（`.ts`、`.js`、`.py`），要在带 `migration(s)` 的路径下或 Drizzle 的 journal 旁边；`<version>_x/migration.sql`（Prisma）；`0001_x.up.sql`（golang-migrate）；Alembic 的 revision。猜错了或者漏了就改这个文件。
 2. 不锁定迁移，开发中的项目仍然可以改写它们；第一次发布之前运行 `style lock`（见第 7 节"什么时候开始锁定"）。已经上线的项目加 `--lock`，把现有的全部迁移锁定为基线。今天之前的修改它无从得知；此后，已锁定迁移里的问题不再报告，因为它们无法修复。
 3. 测量，所有规则都保持 error：调低哪些规则、为什么调低，由项目自己决定。`.style/levels.json` 以 error 级别列出每条不通过的规则，附问题数，不带日期；报告给出调低它们的命令 `style level <ids> warn --reason=… --for=90d`（天数由 `--grace-days` 设置）。之后可以用 `style level --baseline` 按检查结果重新生成这份列表。
-4. 生成 `.style/ADOPTION.md`（只有英文版）：发现了什么、哪些规则有问题，以及需要人来完成的事：spec 的 `x-` 扩展、有了契约测试之后在 `project.json` 里设置每个 API 的 `tests`、对照 linter 配置、接入 CI。如果项目的 `.gitignore` 忽略了 `.claude/settings.json`，它也会指出来，因为这样 hook 只在一台机器上生效；如果没有任何文件匹配 BE-001 和 BE-005 的 handler glob，它也会提示：请在 `project.json` 的 `layers.handlers` 里列出你们的 handler（见 RULES.zh-CN.md 的"Node 库"一节）。没有 spec 文件时，它会按每个服务的框架说明怎么导出：如果 Nest 的 `SwaggerModule` 已经在生成 spec，就指出是哪个文件、哪个路由返回 JSON；否则说明怎么加上（NestJS、Fastify、Express、FastAPI、Gin、Spring Boot）。提交每个 spec，它的路由变化时重新生成。
+4. 生成 `.style/ADOPTION.md`（只有英文版）：发现了什么、哪些规则有问题，以及需要人来完成的事：spec 的 `x-` 扩展、有了契约测试之后在 `project.json` 里设置每个 API 的 `tests`、对照 linter 配置、接入 CI。如果项目的 `.gitignore` 忽略了 `.claude/settings.json`，它也会指出来，因为这样 hook 只在一台机器上生效；如果没有任何文件匹配 BE-001 和 BE-005 的 handler glob，它也会提示：请在 `project.json` 的 `layers.handlers` 里列出你们的 handler（见 RULES.zh-CN.md 的"Node 库"一节）。没有 spec 文件时，它会按每个服务的框架说明怎么导出：如果 Nest 的 `SwaggerModule` 已经在生成 spec，就指出是哪个文件、哪个路由返回 JSON；否则说明怎么加上（NestJS、Fastify、Express、FastAPI、Gin、Spring Boot）。提交每个 spec，它的路由变化时重新生成；由代码生成的 spec 要在 CI 里检查它和代码一致（见第 13 节）。针对 BE-026，它还会说明每个技术栈的测试怎么输出报告。TypeScript 的报告放在一个目录 `.style/.gates/reports/ts/` 里，每个包一个文件：monorepo 里的包各自运行测试，测试框架也常常不同。它会列出每个有 test script 的包和它的测试框架：Vitest 用自带的 junit reporter，Jest 用模板提供的 reporter（`tooling/reporters/jest-junit.cjs`，Jest 没有内置的），`node --test` 用它的 junit reporter；测试是普通脚本的，会提示迁移到 `node:test`。
 
 
 在信任"检查通过"之前，先读一下 [RULES.zh-CN.md 的"支持边界"](../rules/RULES.zh-CN.md#支持边界)：不适用于你们框架或数据库的规则，什么都不会报。
@@ -366,6 +366,8 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 - 找出之后新增的 API spec，加进 `apis`，`tests` 为空（`"tests": {}`）：在你填上它的契约测试目录之前，只检查 spec 本身。UPGRADE.md 会列出它们。
 - 原地替换 AGENTS.md 里的规则一节，并更新 hook。
 - 重新测量。旧版 init 生成的 warn 级别，一旦对应规则没有问题了就会删掉，规则恢复为 error。处于 error 且有问题的规则会被列出来，并附上调低它们的命令，升级本身从不调低规则。由人设置的级别永远不会被修改。
+- 按项目现状重写 `.style/ADOPTION.md`：源码目录、迁移、spec、测试报告，以及每条规则的问题数和它的级别。
+- 旧版 init 接入的项目保护的是整个 `.style/`：它的 `protected.json` 会改为保护 `.style/*.json`、`.style/.gitignore` 和 `.style/locks/**`。
 - `.style/UPGRADE.md`（只有英文版）列出改了什么；连续运行两次，第二次不会有任何改动。
 
 由旧版 init 接入的项目（带有 `rules/`、`tooling/`、`style.mk`，锁文件在迁移目录旁边），用 `node <style-template>/tooling/scripts/init.mjs path/to/project --upgrade --source=<spec>` 升级：它的级别、布局和锁文件会迁进 `.style/`，复制进来的模板文件会被删除，init 生成的 CODEOWNERS 会改写成针对 `.style/` 的版本。
@@ -388,6 +390,89 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 | 改动了受保护文件的 pull request | 额外运行 `make verify`；`make check-protected` 列出改动的受保护文件，CODEOWNERS 要求审核 |
 | 迁移合并后的默认分支（项目开始锁定之后，见第 7 节） | `make migrations-lock`，并提交更新后的锁文件 |
 | 默认分支，`make test-db` 之后 | `make tests-lock`，锁文件有变化时提交 `tests.lock`（BE-026） |
+
+### 有自己构建方式的项目
+
+用 `init` 接入自己代码的项目，用 `style` 系列 script 执行同样的步骤。下面是 GitHub Actions 加 npm 的示例（pnpm 写成 `pnpm style:install`、`pnpm style tests`；在你们自己的 workflow 里，把每个 action 固定到具体的 commit）：
+
+```yaml
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run style:install
+      # Only when the specs are generated from the code: `git status` also
+      # sees a spec that is new and not committed, which `git diff` misses.
+      - run: npm run generate:openapi
+      - name: Check the committed API specs match the code
+        run: |
+          changed=$(git status --porcelain -- 'services/*/openapi.json')
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            git diff -- 'services/*/openapi.json'
+            echo "::error::Regenerate the API specs and commit them."
+            exit 1
+          fi
+      - run: npm run style:check
+      - run: npm test # each package writes its report to .style/.gates/reports/
+      - run: npm run style -- tests
+      - name: Keep the test reports for the lock update
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: style-test-reports
+          path: .style/.gates/reports/
+          include-hidden-files: true # .style/ is hidden: skipped without it
+          retention-days: 1
+
+  update-style-locks:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: update-style-locks
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run style:install
+      - uses: actions/download-artifact@v4
+        with:
+          name: style-test-reports
+          path: .style/.gates/reports/
+      - run: npm run style -- lock
+      - run: npm run style -- tests --update
+      - name: Commit the locks
+        run: |
+          git add .style/locks
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update the style rule locks"
+          git pull --rebase origin main
+          git push origin HEAD:main
+```
+
+更新锁的 job 用 workflow 的 token 推送到默认分支：branch protection 必须允许它推送，而且它的提交不会再触发任何 workflow。pull request 只对照锁做检查；第一次合并之前还没有测试锁，`style tests` 没有东西可比。
+
+各个 TypeScript 测试框架怎么输出报告，每个包一个文件，放在 `.style/.gates/reports/ts/` 里（路径相对于包所在的目录）：
+
+| 测试框架 | 加上 |
+|---|---|
+| Vitest | 在它的配置里加 `test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]` 和 `test.outputFile: { junit: "<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml" }` |
+| Jest | 在它的配置里加 `reporters: ["default", ["<rootDir>/<到仓库根目录>/.style/node_modules/style-template/tooling/reporters/jest-junit.cjs", { outputFile: "<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml" }]]` |
+| `node --test` | `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml` |
+
+用文件绝对路径命名的测试（`{filepath}`、模板的 Jest reporter）会被换算成项目内的相对路径，所以同一个测试在任何机器上的 id 都一样。
 
 ## 14. 常见问题
 

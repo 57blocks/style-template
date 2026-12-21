@@ -460,7 +460,8 @@ against the project's directory. Everything it writes goes in one directory,
   levels.json        rules turned down for now, with reason and expiry
   gate-policy.json   protected.json
   locks/             one lock per migrations directory (BE-007), at its path
-  ADOPTION.md        what init found (English only)
+  ADOPTION.md        the project and what is left for a person (English only;
+                     each upgrade rewrites it)
   node_modules/      the installed template (gitignored)
 ```
 
@@ -493,8 +494,13 @@ The project then runs the installed template:
 | `style upgrade [version]` | Move to the newest (or given) release (below) |
 | `style rules [<id> ...]` | One rule and why; no id: where RULES.md and REVIEW.md are |
 
-To protect `.style/` in review, CODEOWNERS needs one line:
-`/.style/** @your-org/backend-rules`.
+`.style/protected.json` protects what defines passing: `.style/*.json`,
+`.style/.gitignore` and `.style/locks/**`. ADOPTION.md and UPGRADE.md are notes,
+not protected. To make those paths need the rules owners' review, add them to
+CODEOWNERS (`/.style/*.json`, `/.style/.gitignore`, `/.style/locks/`, each with
+`@your-org/backend-rules`). CODEOWNERS blocks a merge only where branch
+protection or a ruleset requires code owner review; a private repository on
+GitHub's Free plan has neither, and there the protect hook is the only guard.
 
 ### A new project
 
@@ -556,7 +562,16 @@ The project keeps its code, build and linters. Init:
    where Nest's `SwaggerModule` already builds a spec, which file does it and
    which route serves the JSON; otherwise how to add it (NestJS, Fastify,
    Express, FastAPI, Gin, Spring Boot). Commit each spec and regenerate it
-   when its routes change.
+   when its routes change; a generated spec gets a CI check that it matches
+   the code (section 13).
+   For BE-026 it says how each stack's test run writes its report. TypeScript
+   reports go in a directory, `.style/.gates/reports/ts/`, one file per
+   package: a monorepo's packages run their own tests, often with different
+   runners. It names each package with a test script and its runner: Vitest
+   gets its junit reporter, Jest the template's
+   (`tooling/reporters/jest-junit.cjs`: Jest has none built in), `node --test`
+   its junit reporter, and tests that are plain scripts are told to move to
+   `node:test`.
 
 
 Before relying on a green check, read
@@ -588,6 +603,12 @@ project's decisions:
   has no findings, so the rule is back at error. A rule failing at error is
   listed with the command that would defer it, never turned down by the
   upgrade. A level a person wrote is never changed.
+- It rewrites `.style/ADOPTION.md` from the project as it is now: its
+  sources, migrations, specs, test reports and findings per rule with their
+  levels.
+- A project an older init set up protected all of `.style/`: its
+  `protected.json` now protects `.style/*.json`, `.style/.gitignore` and
+  `.style/locks/**` instead.
 - `.style/UPGRADE.md` (English only) lists what changed; a second run
   changes nothing.
 
@@ -624,6 +645,97 @@ A suggested setup:
 | Pull requests that touch protected files | also `make verify`; `make check-protected` lists the files, and CODEOWNERS requires review |
 | The default branch, after a migration is merged (once the project locks: section 7) | `make migrations-lock`, and commit the lock |
 | The default branch, after `make test-db` | `make tests-lock`, and commit `tests.lock` when it changed (BE-026) |
+
+### A project with its own build
+
+A project set up by `init` on its own code runs the same steps with the
+`style` scripts. An example for GitHub Actions and npm (with pnpm:
+`pnpm style:install`, `pnpm style tests`; pin each action to a commit in your
+own workflows):
+
+```yaml
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run style:install
+      # Only when the specs are generated from the code: `git status` also
+      # sees a spec that is new and not committed, which `git diff` misses.
+      - run: npm run generate:openapi
+      - name: Check the committed API specs match the code
+        run: |
+          changed=$(git status --porcelain -- 'services/*/openapi.json')
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            git diff -- 'services/*/openapi.json'
+            echo "::error::Regenerate the API specs and commit them."
+            exit 1
+          fi
+      - run: npm run style:check
+      - run: npm test # each package writes its report to .style/.gates/reports/
+      - run: npm run style -- tests
+      - name: Keep the test reports for the lock update
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: style-test-reports
+          path: .style/.gates/reports/
+          include-hidden-files: true # .style/ is hidden: skipped without it
+          retention-days: 1
+
+  update-style-locks:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: update-style-locks
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run style:install
+      - uses: actions/download-artifact@v4
+        with:
+          name: style-test-reports
+          path: .style/.gates/reports/
+      - run: npm run style -- lock
+      - run: npm run style -- tests --update
+      - name: Commit the locks
+        run: |
+          git add .style/locks
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update the style rule locks"
+          git pull --rebase origin main
+          git push origin HEAD:main
+```
+
+The lock job pushes to the default branch with the workflow's token: branch
+protection must let it, and its commit starts no workflow of its own. A pull
+request only checks against the locks; until the first merge there is no
+tests lock, and `style tests` has nothing to compare.
+
+How each TypeScript runner writes its report, one file per package in
+`.style/.gates/reports/ts/` (paths from the package's directory):
+
+| Runner | Add |
+|---|---|
+| Vitest | in its config, `test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]` and `test.outputFile: { junit: "<to the repo>/.style/.gates/reports/ts/<package>.xml" }` |
+| Jest | in its config, `reporters: ["default", ["<rootDir>/<to the repo>/.style/node_modules/style-template/tooling/reporters/jest-junit.cjs", { outputFile: "<to the repo>/.style/.gates/reports/ts/<package>.xml" }]]` |
+| `node --test` | `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<to the repo>/.style/.gates/reports/ts/<package>.xml` |
+
+Tests named by the file's absolute path (`{filepath}`, the Jest reporter) are
+cut back to the project, so a test's id is the same on every machine.
 
 ## 14. Troubleshooting
 

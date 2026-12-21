@@ -486,6 +486,7 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   mk("svc/tsconfig.json");
   mk("svc/test/tsconfig.json");
   mk("svc/src/app.ts", "export const x = 1;\n");
+  mk("svc/package.json", JSON.stringify({ scripts: { test: "c8 jest --runInBand" } }));
   mk("svc/migrations/0001_init.sql", "SELECT 1;\n");
   mk("openapi.json");
   mk("AGENTS.md", "# Ours\n\nKeep this.\n");
@@ -520,6 +521,13 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     const adoption = readFileSync(path.join(old, ".style/ADOPTION.md"), "utf8");
     if (!adoption.includes(`package.json still has ${tplName} in devDependencies`) || !adoption.includes(`npm uninstall ${tplName}`))
       problems.push("init (existing): ADOPTION.md doesn't say to remove the root dependency on the template");
+    // TypeScript test reports: a directory, one file per package, with the
+    // template's reporter for a Jest package.
+    if (p2.testReports?.ts !== ".style/.gates/reports/ts" || !adoption.includes(`"<rootDir>/../.style/node_modules/${tplName}/tooling/reporters/jest-junit.cjs", { outputFile: "../.style/.gates/reports/ts/svc.xml" }`))
+      problems.push(`init (existing): testReports.ts is ${String(p2.testReports?.ts)}, or ADOPTION.md doesn't give the Jest package the template's reporter`);
+    // .style/'s notes aren't protected; what defines passing is.
+    const prot = readJson(path.join(old, ".style/protected.json"))?.paths ?? [];
+    if (prot.includes(".style/**") || !prot.includes(".style/*.json") || !prot.includes(".style/locks/**")) problems.push(`init (existing): protected.json paths are ${JSON.stringify(prot)}`);
     const agents = readFileSync(path.join(old, "AGENTS.md"), "utf8");
     if (!agents.startsWith("# Ours\n\nKeep this.") || !agents.includes("style-template:rules")) problems.push("init (existing): AGENTS.md was not kept with the rules section appended");
   }
@@ -533,6 +541,9 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   const olderProject = readJson(path.join(old, ".style/project.json"));
   delete olderProject.apis;
   writeFileSync(path.join(old, ".style/project.json"), JSON.stringify({ ...olderProject, spec: "openapi.json", tests: { ts: "svc/test" }, jobsCode: [] }));
+  // An older init protected all of .style/.
+  const olderProt = readJson(path.join(old, ".style/protected.json"));
+  writeFileSync(path.join(old, ".style/protected.json"), JSON.stringify({ ...olderProt, paths: [".style/**", ".claude/settings.json"] }));
   // A second service's spec appeared since: upgrade adds it to apis, with no tests yet.
   mk("svc/admin/openapi.yaml", "openapi: 3.1.0\npaths: {}\n");
   const r3 = init(old, ["--upgrade"]);
@@ -545,6 +556,11 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   if (!readFileSync(path.join(old, ".style/UPGRADE.md"), "utf8").includes(`npm uninstall ${tplName}`))
     problems.push("init --upgrade: UPGRADE.md doesn't say to remove the root dependency on the template");
   if (JSON.stringify(p3?.migrations) !== '["svc/migrations","svc/migrations/audit"]') problems.push(`init --upgrade: migrations are ${JSON.stringify(p3?.migrations)}`);
+  if (JSON.stringify(readJson(path.join(old, ".style/protected.json"))?.paths) !== '[".style/*.json",".style/.gitignore",".style/locks/**",".claude/settings.json"]')
+    problems.push(`init --upgrade: an older protected.json's .style/** became ${JSON.stringify(readJson(path.join(old, ".style/protected.json"))?.paths)}`);
+  const readopted = readFileSync(path.join(old, ".style/ADOPTION.md"), "utf8");
+  if (!readopted.includes("'s upgrade on") || !readopted.includes("`svc/admin/openapi.yaml`") || !readopted.includes("## The project"))
+    problems.push("init --upgrade: ADOPTION.md isn't rewritten from the project as it is now");
   if (existsSync(path.join(old, ".style/locks"))) problems.push("init --upgrade: locked a new migrations directory in a project that doesn't lock yet");
   // With --lock, init locks the migrations; upgrade then locks a new directory too.
   const locked = mkdtempSync(path.join(tmpdir(), "init-lock-"));
@@ -555,7 +571,13 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   lk2("svc/tsconfig.json");
   lk2("svc/src/app.ts", "export const x = 1;\n");
   lk2("svc/migrations/0001_init.sql", "SELECT 1;\n");
+  // A pnpm project: the reports name the commands the way pnpm runs them.
+  lk2("package.json", JSON.stringify({ name: "p" }));
+  lk2("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
   const rl = init(locked, ["--lock"]);
+  const lockedAdoption = existsSync(path.join(locked, ".style/ADOPTION.md")) ? readFileSync(path.join(locked, ".style/ADOPTION.md"), "utf8") : "";
+  if (!lockedAdoption.includes("`pnpm style lock`") || !lockedAdoption.includes("`pnpm style:install`") || lockedAdoption.includes("npm run style"))
+    problems.push("init (pnpm): ADOPTION.md doesn't give the commands as pnpm runs them");
   if (rl.status !== 0 || !existsSync(path.join(locked, ".style/locks/svc/migrations.lock"))) problems.push(`init --lock: didn't lock the migrations (exit ${String(rl.status)}): ${rl.stderr.trim()}`);
   lk2("svc/migrations/audit/0001_audit.sql", "SELECT 1;\n");
   init(locked, ["--upgrade"]);

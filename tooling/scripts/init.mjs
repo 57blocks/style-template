@@ -138,6 +138,12 @@ function templateFiles(rel) {
 const PROJECT_COMMENT = JSON.parse(read("rules/project.json")).$comment;
 const LEVELS_COMMENT = JSON.parse(read("rules/levels.json")).$comment;
 const STYLE_BIN = `${DIR}/node_modules/.bin/style`;
+// What in .style/ defines passing: its JSON files (project, levels, policy,
+// the pinned template and its lock) and the locks. The reports init and upgrade
+// write there (ADOPTION.md, UPGRADE.md) are notes a person keeps up to date.
+const STYLE_PROTECTED = [`${DIR}/*.json`, `${DIR}/.gitignore`, `${DIR}/locks/**`];
+// CODEOWNERS for the same paths, for the note that suggests it.
+const STYLE_OWNERS = `\`/${DIR}/*.json @your-org/backend-rules\`, \`/${DIR}/.gitignore @your-org/backend-rules\` and \`/${DIR}/locks/ @your-org/backend-rules\``;
 
 function planStyleDir(project, { gates, protectedPaths }) {
   plan(
@@ -157,7 +163,7 @@ function planStyleDir(project, { gates, protectedPaths }) {
   const prot = JSON.parse(read("rules/protected.json"));
   plan(`${DIR}/protected.json`, json({ $comment: prot.$comment, paths: protectedPaths }));
   if (SOURCE.startsWith("file:")) notes.push(`${DIR}/package.json gets the template from ${SOURCE}, which only this machine has: point it at your git URL and tag (github:<org>/style-template#v${PKG_JSON.version}).`);
-  notes.push(`Add to CODEOWNERS: \`/${DIR}/** @your-org/backend-rules\` (changes to what passing means get the rules owners' review).`);
+  notes.push(`Add to CODEOWNERS: ${STYLE_OWNERS} (changes to what passing means get the rules owners' review). CODEOWNERS only blocks a merge where branch protection or a ruleset requires code owner review; a private repository on GitHub's Free plan has neither, so there the protect hook is the only guard.`);
 }
 
 // The rules section joins the project's AGENTS.md, or replaces the one there.
@@ -232,18 +238,31 @@ function planScripts() {
   const indent = text.match(/^[ \t]+(?=")/m)?.[0] ?? 2;
   if (changed) plan("package.json", `${JSON.stringify(pkg, null, indent)}${text.endsWith("\n") ? "\n" : ""}`, true);
 }
+// The project's own package manager, by its lock file.
+function packageManager() {
+  if (existsSync(inTarget("pnpm-lock.yaml"))) return "pnpm";
+  if (existsSync(inTarget("yarn.lock"))) return "yarn";
+  if (existsSync(inTarget("bun.lockb")) || existsSync(inTarget("bun.lock"))) return "bun";
+  return "npm";
+}
 // How the project's own package manager removes a root dependency.
 function removeCommand(name) {
-  if (existsSync(inTarget("pnpm-lock.yaml"))) return `pnpm remove ${existsSync(inTarget("pnpm-workspace.yaml")) ? "-w " : ""}${name}`;
-  if (existsSync(inTarget("yarn.lock"))) return `yarn remove ${name}`;
-  if (existsSync(inTarget("bun.lockb")) || existsSync(inTarget("bun.lock"))) return `bun remove ${name}`;
-  return `npm uninstall ${name}`;
+  return {
+    pnpm: `pnpm remove ${existsSync(inTarget("pnpm-workspace.yaml")) ? "-w " : ""}${name}`,
+    yarn: `yarn remove ${name}`,
+    bun: `bun remove ${name}`,
+    npm: `npm uninstall ${name}`,
+  }[packageManager()];
 }
-// What to type: npm scripts when the project has them, else the binary.
-const cmd = () =>
-  scripted
-    ? { install: "npm run style:install", check: "npm run style:check", lock: "npm run style -- lock", run: "npm run style --" }
-    : { install: `npm --prefix ${DIR} ci`, check: `${STYLE_BIN} check`, lock: `${STYLE_BIN} lock`, run: STYLE_BIN };
+// What to type: the package.json scripts, the way the project's package manager
+// runs them, when the project has them; else the binary.
+function cmd() {
+  if (!scripted) return { install: `npm --prefix ${DIR} ci`, check: `${STYLE_BIN} check`, lock: `${STYLE_BIN} lock`, run: STYLE_BIN };
+  const pm = packageManager();
+  const script = { npm: "npm run", pnpm: "pnpm", yarn: "yarn", bun: "bun run" }[pm];
+  const run = pm === "npm" ? "npm run style --" : `${script} style`;
+  return { install: `${script} style:install`, check: `${script} style:check`, lock: `${run} lock`, run };
+}
 
 function planHook() {
   const p = inTarget(".claude/settings.json");
@@ -319,7 +338,7 @@ async function planNew() {
       migrations: tp.migrations,
       jobs: tp.jobs,
     },
-    { gates: { check: "make check", "test-db": "make test-db" }, protectedPaths: [`${DIR}/**`, "Makefile", ".claude/settings.json", SKILL_PATH, ...stackProtected] },
+    { gates: { check: "make check", "test-db": "make test-db" }, protectedPaths: [...STYLE_PROTECTED, "Makefile", ".claude/settings.json", SKILL_PATH, ...stackProtected] },
   );
   planAgents();
   planHook();
@@ -405,7 +424,7 @@ function planExisting() {
   }
   planStyleDir(
     { kind: "existing", stacks: found.stacks, sources: found.sources, testReports: testReportsFor(found).paths, apis: found.apis, migrations: found.migrations, jobs: null },
-    { gates: { check: `${STYLE_BIN} check` }, protectedPaths: [`${DIR}/**`, ".claude/settings.json", SKILL_PATH] },
+    { gates: { check: `${STYLE_BIN} check` }, protectedPaths: [...STYLE_PROTECTED, ".claude/settings.json", SKILL_PATH] },
   );
   planAgents();
   planHook();
@@ -417,45 +436,99 @@ function planExisting() {
 // goes (testReports in project.json), and how to make its test run write it,
 // for ADOPTION.md. Init can't edit those commands; it says what to add.
 // JVM builds already write JUnit XML (Gradle and Maven alike), per module.
-function testReportsFor(found) {
+// TypeScript gets a directory: a monorepo's packages each run their own tests,
+// often with different runners, so each writes its own file there.
+function testReportsFor(found, configured = {}) {
   const reports = `${DIR}/.gates/reports`;
   const paths = {};
   const how = [];
   for (const stack of found.stacks) {
     if (stack === "go") {
-      paths.go = `${reports}/go.jsonl`;
+      paths.go = configured.go ?? `${reports}/go.jsonl`;
       how.push(`Go: \`go test -json ./... > ${paths.go}\` (the plain output stays readable with \`node ${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/go-test-text.mjs ${paths.go}\`)`);
     } else if (stack === "python") {
-      paths.python = `${reports}/python.xml`;
+      paths.python = configured.python ?? `${reports}/python.xml`;
       how.push(`Python: \`pytest --junitxml=${paths.python}\``);
     } else if (stack === "ts") {
-      paths.ts = `${reports}/ts.xml`;
-      how.push(`TypeScript: ${tsReportFlags(found, paths.ts)}`);
+      paths.ts = configured.ts ?? `${reports}/ts`;
+      how.push(...tsReportHow(found, paths.ts, `${reports}/ts`));
     } else if (stack === "jvm") {
       const builds = found.files.filter((f) => /(^|\/)(build\.gradle(\.kts)?|pom\.xml)$/.test(f));
-      paths.jvm = [...new Set(builds.map((f) => `${path.dirname(f).replace(/^\.$/, "") ? `${path.dirname(f)}/` : ""}${f.endsWith("pom.xml") ? "target/surefire-reports" : "build/test-results/test"}`))].sort();
+      paths.jvm = configured.jvm ?? [...new Set(builds.map((f) => `${path.dirname(f).replace(/^\.$/, "") ? `${path.dirname(f)}/` : ""}${f.endsWith("pom.xml") ? "target/surefire-reports" : "build/test-results/test"}`))].sort();
       how.push("JVM: nothing to add: Gradle and Maven already write JUnit XML (`build/test-results/test`, `target/surefire-reports`), and testReports lists every module's.");
     }
   }
   return { paths, how };
 }
 
-// The flags that make the project's TypeScript test runner also write JUnit XML.
-function tsReportFlags(found, file) {
-  const deps = found.files
+// The TypeScript packages that run tests, each with its runner: the one its
+// test script names, else the one it depends on. A workspace root whose test
+// script only runs the packages' (turbo, nx, pnpm -r…) is left out.
+function tsTestPackages(files) {
+  const pkgs = files
     .filter((f) => path.basename(f) === "package.json")
     .map((f) => {
       try {
-        const p = JSON.parse(readFileSync(inTarget(f), "utf8"));
-        return Object.keys({ ...p.dependencies, ...p.devDependencies });
+        return { dir: path.dirname(f).replace(/^\.$/, ""), pkg: JSON.parse(readFileSync(inTarget(f), "utf8")) };
       } catch {
-        return [];
+        return null;
       }
     })
-    .flat();
-  if (deps.includes("vitest")) return `\`vitest run --reporter=default --reporter=junit --outputFile.junit=${file}\``;
-  if (deps.includes("jest")) return `\`jest --ci --reporters=default --reporters=jest-junit\` with \`JEST_JUNIT_OUTPUT_FILE=${file}\` (add jest-junit as a dev dependency)`;
-  return `\`node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${file}\``;
+    .filter((p) => p && typeof p.pkg.scripts?.test === "string" && !/no test specified/.test(p.pkg.scripts.test));
+  const rootDeps = pkgs.find((p) => p.dir === "")?.pkg ?? {};
+  return pkgs
+    .filter((p) => p.dir !== "" || pkgs.length === 1)
+    .map(({ dir, pkg }) => {
+      const script = pkg.scripts.test;
+      const deps = Object.keys({ ...rootDeps.dependencies, ...rootDeps.devDependencies, ...pkg.dependencies, ...pkg.devDependencies });
+      const runner = /\bvitest\b/.test(script)
+        ? "vitest"
+        : /\bjest\b/.test(script)
+          ? "jest"
+          : /\bnode\b[^&|;]*--test\b/.test(script)
+            ? "node"
+            : /\b(tsx|ts-node|node)\b/.test(script)
+              ? "script"
+              : deps.includes("vitest")
+                ? "vitest"
+                : deps.includes("jest")
+                  ? "jest"
+                  : "unknown";
+      return { dir, script, runner };
+    })
+    .sort((x, y) => x.dir.localeCompare(y.dir));
+}
+
+// One line per package: what its runner needs to write its report. `target` is
+// testReports.ts: a directory (one file per package) or, in a project an older
+// init set up, one file.
+function tsReportHow(found, target, dirDefault) {
+  const pkgs = tsTestPackages(found.files);
+  const single = target.endsWith(".xml");
+  if (pkgs.length === 0) return [`TypeScript: no package has a test script. Give each test run a report in \`${single ? target : `${target}/<package>.xml`}\` (the runners' flags: ${DIR}/node_modules/${PKG_JSON.name}/docs/GUIDE.md, section 13).`];
+  if (single && pkgs.length > 1)
+    return [`TypeScript: ${String(pkgs.length)} packages run tests, and one report file (\`${target}\`) can't hold them all: set \`testReports.ts\` in ${DIR}/project.json to \`${dirDefault}\`, then give each package its own file there:${perPackage(pkgs, dirDefault)}`];
+  return [`TypeScript, per package (\`testReports.ts\` is \`${target}\`):${perPackage(pkgs, target)}`];
+}
+
+// The nested list of tsReportHow: one item per package.
+function perPackage(pkgs, target) {
+  const single = target.endsWith(".xml");
+  const lines = pkgs.map(({ dir, script, runner }) => {
+    const up = dir ? path.relative(dir, "").split(path.sep).join("/") : ".";
+    const file = single ? target : `${target}/${dir ? dir.replaceAll("/", "-") : "root"}.xml`;
+    const fromPkg = up === "." ? file : `${up}/${file}`;
+    const where = `\`${dir || "."}\``;
+    const reporter = `<rootDir>/${up === "." ? "" : `${up}/`}${DIR}/node_modules/${PKG_JSON.name}/tooling/reporters/jest-junit.cjs`;
+    return {
+      vitest: `${where} (Vitest): in its Vitest config, \`test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]\` and \`test.outputFile: { junit: "${fromPkg}" }\``,
+      jest: `${where} (Jest): in its Jest config, \`reporters: ["default", ["${reporter}", { outputFile: "${fromPkg}" }]]\` (the template's reporter: Jest has no JUnit one built in)`,
+      node: `${where} (node --test): add \`--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${fromPkg}\``,
+      script: `${where}: plain scripts (\`${script}\`) leave no report. Move its tests to node:test and run them with \`node --test --test-reporter=junit --test-reporter-destination=${fromPkg}\``,
+      unknown: `${where}: its runner isn't recognized (\`${script}\`); make it write JUnit XML to \`${fromPkg}\``,
+    }[runner];
+  });
+  return lines.map((l) => `\n     - ${l}`).join("");
 }
 
 const NATIVE_CONFIGS = {
@@ -642,7 +715,7 @@ function finishExisting() {
   const measured = measure();
   const rules = JSON.parse(read("rules/rules.json")).rules;
   writeFileSync(inTarget(`${DIR}/levels.json`), json(sortLevels({ $comment: LEVELS_COMMENT, ...measuredLevels(measured, (id) => Boolean(rules[id]), today, "the project adopted the rules") })));
-  const report = adoptionReport(found, measured);
+  const report = adoptionReport(found, measured, { locked: lockNow, by: "init" });
   writeFileSync(inTarget(`${DIR}/ADOPTION.md`), report.en);
   console.log(report.text);
 }
@@ -651,7 +724,10 @@ function finishExisting() {
 const deferCommand = (ids) => `${cmd().run} level ${ids.join(" ")} warn --reason="<why the project isn't ready>" --for=${String(graceDays)}d`;
 const baselineCommand = () => `${cmd().run} level --baseline`;
 
-function adoptionReport(found, measured) {
+// What a person has left to do, and what the project looks like now: init
+// writes it, and every upgrade rewrites it from the project as it is then
+// (levels: the project's levels.json, which an upgrade reports beside the counts).
+function adoptionReport(found, measured, { locked, by, levels = null, configured = {} }) {
   const list = (v) => [v].flat().map((d) => `\`${d}\``).join(", ");
   const warned = [...measured].sort();
   const refs = found.stacks.flatMap((s) => NATIVE_CONFIGS[s]).map((f) => `\`${DIR}/node_modules/${PKG_JSON.name}/${f}\``).join(", ");
@@ -659,42 +735,46 @@ function adoptionReport(found, measured) {
   const en = [
     "# Adopting the backend rules",
     "",
-    `Written by style-template's init on ${today}.`,
+    `Written by style-template ${PKG_JSON.version}'s ${by} on ${today}. \`style upgrade\` rewrites it from the project as it is then.`,
     "",
-    "## What init found",
+    by === "init" ? "## What init found" : "## The project",
     "",
     "| | |",
     "|---|---|",
     ...found.stacks.map((s) => `| ${s} sources | ${list(found.sources[s])} |`),
-    `| Migrations | ${found.migrations ? `${list(found.migrations)} (${String(found.migrationCount)} ${lockState()})` : "none"} |`,
-    `| API spec | ${found.apis.length ? found.apis.map((a) => `\`${a.spec}\``).join(", ") : "none found"} |`,
+    `| Migrations | ${found.migrations ? `${list(found.migrations)} (${found.migrationCount === undefined ? "" : `${String(found.migrationCount)} `}${lockState(locked)})` : "none"} |`,
+    `| API specs | ${found.apis.length ? found.apis.map((a) => `\`${a.spec}\``).join(", ") : "none found"} |`,
     "",
-    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`apis\` (one entry per API spec). Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${lockNow ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lock}\`.` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lock}\` once and add the lock step to CI (step 6); from then on a recorded migration never changes (BE-007).`}`,
+    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`apis\` (one entry per API spec). Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${locked && by === "upgrade" ? `The migrations are locked (BE-007): a recorded migration never changes. \`${cmd().lock}\` records new ones.` : locked ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lock}\`.` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lock}\` once and add the lock step to CI (step 6); from then on a recorded migration never changes (BE-007).`}`,
     "",
     "## Rule levels",
     "",
-    warned.length === 0
+    levels
+      ? warned.length === 0
+        ? "No findings: the check passes."
+        : `Findings per rule today, at the level \`${DIR}/levels.json\` gives it (a rule it doesn't list is at error, and fails the check). To defer the ones at error: \`${deferCommand(warned.filter(([id]) => (levels[id]?.level ?? "error") === "error").map(([id]) => id))}\`.\n\n| Rule | Findings | Level |\n|---|---|---|\n${warned.map(([id, n]) => `| ${id} | ${String(n)} | ${levels[id]?.level ?? "error"} |`).join("\n")}`
+      : warned.length === 0
       ? "No findings: every rule is at error, and the check passes."
       : `Every rule is at error, so the check fails until these are fixed or turned down. \`${DIR}/levels.json\` lists each of them at error with its count, and no date. Which rules to defer, and why, is your call. To turn some down for now (a reason is required):\n\n\`\`\`bash\n${deferCommand(warned.map(([id]) => id))}\n\`\`\`\n\n\`${baselineCommand()}\` rewrites the list from the check's findings later on.\n\n${table("| Rule | Findings |", (id, n) => `| ${id} | ${String(n)} |`)}`,
     "",
     "## Left for a person",
     "",
-    `1. Commit ${DIR}/ with its package-lock.json. In CI, and after a fresh clone, run \`${cmd().install}\` (init already installed it here), then \`${cmd().check}\` in CI.`,
+    `1. Commit ${DIR}/ with its package-lock.json. In CI, and after a fresh clone, run \`${cmd().install}\`${by === "init" ? " (init already installed it here)" : ""}, then \`${cmd().check}\` in CI.`,
     `2. Fix the findings, or turn a rule down for now with \`${cmd().run} level <id> warn --reason=…\` (a reviewed decision). \`${cmd().run} level\` lists what is turned down; \`${cmd().run} level <id> error\` sets a rule back.`,
-    found.apis.length ? `3. Add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"} (x-roles, x-list, idempotency…): the spec lint lists what is missing.` : `3. Export each API's spec to a file, commit it, and list it in \`apis\` in ${DIR}/project.json; then add its x- extensions. Regenerate a spec when its routes change.${found.specHelp.length ? found.specHelp.map((h) => `\n   - \`${h.dir}\`: ${h.en}`).join("") : ""}`,
+    found.apis.length ? `3. Add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"} (x-roles, x-list, idempotency…): the spec lint lists what is missing. ${SPEC_DRIFT}` : `3. Export each API's spec to a file, commit it, and list it in \`apis\` in ${DIR}/project.json; then add its x- extensions. ${SPEC_DRIFT}${found.specHelp.length ? found.specHelp.map((h) => `\n   - \`${h.dir}\`: ${h.en}`).join("") : ""}`,
     `4. When you write contract tests, set each API's \`tests\` in \`apis\` in ${DIR}/project.json (its test directory per stack) so the spec lint asks for them.`,
     `5. Compare your linter configs with the template's: ${refs}.`,
-    lockNow
-      ? `6. After a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock.`
-      : `6. Before the first release, run \`${cmd().lock}\` once and commit ${DIR}/locks/. From then on, after a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock.`,
-    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found).how.map((h) => `\n   - ${h}`).join("")}\n   After the tests in CI, run \`${cmd().run} tests\`. Once they pass on the default branch, run \`${cmd().run} tests --update\` there and commit ${DIR}/locks/tests.lock; from then on a recorded test that stops running fails the check.`,
+    locked
+      ? `6. After a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock (${CI_EXAMPLE}).`
+      : `6. Before the first release, run \`${cmd().lock}\` once and commit ${DIR}/locks/. From then on, after a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock (${CI_EXAMPLE}).`,
+    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   After the tests in CI, run \`${cmd().run} tests\`. On the default branch, CI then runs \`${cmd().run} tests --update\` and commits ${DIR}/locks/tests.lock (${CI_EXAMPLE}); from then on a recorded test that stops running fails the check.`,
     ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
     "",
   ].join("\n");
   // The console gets plain text; the Markdown is for reading in the repo.
   const text = consoleText(
     [
-      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState()})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lock}`]], ["API spec", found.apis.length ? found.apis.map((a) => a.spec) : ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
+      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState(lockNow)})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lock}`]], ["API spec", found.apis.length ? found.apis.map((a) => a.spec) : ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
       warned.length === 0
         ? ["Rule levels", [["", "no findings: every rule is at error"]]]
         : ["Findings", [["at error", warned.map(([id, n]) => `${id} (${String(n)})`).join(", ")]], `Listed at error in ${DIR}/levels.json, so the check fails until they are fixed or turned down. To defer some:\n  ${deferCommand(warned.map(([id]) => id))}`],
@@ -714,7 +794,10 @@ function adoptionReport(found, measured) {
   return { en, text };
 }
 
-const lockState = () => (lockNow ? "locked as the baseline" : "not locked: run lock before the first release");
+const lockState = (locked) => (locked ? "locked" : "not locked: run lock before the first release");
+// Where a project finds the CI that updates the locks, and the spec drift check.
+const CI_EXAMPLE = `a GitHub Actions example: ${DIR}/node_modules/${PKG_JSON.name}/docs/GUIDE.md, section 13`;
+const SPEC_DRIFT = `A spec generated from the code is committed too: CI regenerates it and fails when \`git status --porcelain\` lists it (changed, or new and not committed), which \`git diff\` alone misses (${CI_EXAMPLE}).`;
 
 // Plain-text summary for the terminal: labelled sections, a short to-do list,
 // the notes, and where the full report is.
@@ -762,7 +845,7 @@ function planUpgrade() {
     // migrations: the project's decisions move into .style/, the rest goes.
     const prot = JSON.parse(readFileSync(inTarget("rules/protected.json"), "utf8"));
     const keep = prot.paths.filter((p) => !/^(rules|tooling)\/\*\*$|^style\.mk$|^AGENTS\.md$|migrations\.lock$|\.lock$/.test(p));
-    const protectedPaths = [...new Set([`${DIR}/**`, ".claude/settings.json", SKILL_PATH, ...keep])];
+    const protectedPaths = [...new Set([...STYLE_PROTECTED, ".claude/settings.json", SKILL_PATH, ...keep])];
     planStyleDir({ ...proj }, {
       gates: existing ? { check: `${STYLE_BIN} check` } : { check: "make check", "test-db": "make test-db" },
       protectedPaths,
@@ -787,6 +870,19 @@ function planUpgrade() {
     }
     removals.push("rules", ...(existing ? ["tooling", "style.mk"] : []));
     if (!existing) notes.push("A project made from an older skeleton keeps its tooling/ and Makefile: run init on an empty directory and compare.");
+  }
+
+  // An older init protected all of .style/, its reports too: protect what
+  // defines passing instead, so a person can keep ADOPTION.md current.
+  let unprotectedNotes = false;
+  if (!legacy && existsSync(inTarget(`${DIR}/protected.json`))) {
+    const prot = JSON.parse(readFileSync(inTarget(`${DIR}/protected.json`), "utf8"));
+    const i = prot.paths.indexOf(`${DIR}/**`);
+    if (i >= 0) {
+      prot.paths.splice(i, 1, ...STYLE_PROTECTED.filter((p) => !prot.paths.includes(p)));
+      plan(`${DIR}/protected.json`, json(prot), true);
+      unprotectedNotes = true;
+    }
   }
 
   // Migrations directories that appeared since are added, and locked as a
@@ -814,7 +910,7 @@ function planUpgrade() {
   planHook();
   planSkill();
   planScripts();
-  globalThis.upgradeState = { legacy, added, addedSpecs: addedApis.map((a) => a.spec), locking: legacy || isLocking() };
+  globalThis.upgradeState = { legacy, added, addedSpecs: addedApis.map((a) => a.spec), locking: legacy || isLocking(), unprotectedNotes, proj, existing };
 }
 
 // The project locks its migrations once any lock is recorded.
@@ -825,7 +921,7 @@ function isLocking() {
 }
 
 function finishUpgrade() {
-  const { legacy, added, addedSpecs, locking } = globalThis.upgradeState;
+  const { legacy, added, addedSpecs, locking, unprotectedNotes, proj, existing } = globalThis.upgradeState;
   for (const [from, to] of moves) {
     mkdirSync(path.dirname(inTarget(to)), { recursive: true });
     renameSync(inTarget(from), inTarget(to));
@@ -869,12 +965,20 @@ function finishUpgrade() {
     `- New API specs, added to \`apis\` in ${DIR}/project.json with no tests yet (set each one's \`tests\` once it has contract tests): ${addedSpecs.length ? list(addedSpecs) : "none"}.`,
     `- Back at error (no findings left): ${raised.length ? raised.join(", ") : "none"}.`,
     `- Failing at error: ${failing.length ? `${failing.map(([id, n]) => `${id} (${String(n)})`).join(", ")}. Fix them, or defer some: \`${deferCommand(failing.map(([id]) => id))}\` (all at once: \`${baselineCommand()}\`)` : "none"}.`,
+    ...(unprotectedNotes ? [`- ${DIR}/protected.json protects ${STYLE_PROTECTED.map((p) => `\`${p}\``).join(", ")} instead of all of ${DIR}/: ADOPTION.md and UPGRADE.md are notes a person may edit.`] : []),
+    ...(existing ? [`- ${DIR}/ADOPTION.md rewritten from the project as it is now.`] : []),
     "- Kept: the project's layout and every level a person wrote.",
     ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
     "",
   ].join("\n");
   // The reports are English only; an older init's or upgrade's Chinese copies go.
   writeFileSync(inTarget(`${DIR}/UPGRADE.md`), en);
+  // ADOPTION.md describes the project as it is now, not as init found it.
+  if (existing) {
+    const now = detect(target);
+    const found = { ...now, stacks: proj.stacks ?? now.stacks, sources: proj.sources ?? now.sources, migrations: proj.migrations ?? null, migrationCount: undefined, apis: proj.apis ?? [], specHelp: (proj.apis ?? []).length ? [] : now.specHelp };
+    writeFileSync(inTarget(`${DIR}/ADOPTION.md`), adoptionReport(found, measured, { locked: locking || isLocking(), by: "upgrade", levels, configured: proj.testReports ?? {} }).en);
+  }
   rmSync(inTarget(`${DIR}/UPGRADE.zh-CN.md`), { force: true });
   rmSync(inTarget(`${DIR}/ADOPTION.zh-CN.md`), { force: true });
   console.log(

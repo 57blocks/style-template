@@ -66,10 +66,13 @@ export function junitTests(xml, root) {
 }
 
 // The suite part of an id. node --test names every top-level classname "test"
-// and gives the file instead; pytest and Gradle give a dotted classname.
+// and gives the file instead; pytest and Gradle give a dotted classname; the
+// template's Jest reporter and Vitest (classnameTemplate "{filepath}") give the
+// file's absolute path, cut back to the project like node --test's.
 function junitSuite(a, suites, root) {
   const file = a.file ? projectPath(a.file, root) : null;
-  const classname = a.classname && a.classname !== "test" ? a.classname : null;
+  const named = a.classname && a.classname !== "test" ? a.classname : null;
+  const classname = named && path.isAbsolute(named) ? projectPath(named, root) : named;
   if (file) return [file, ...suites.filter(Boolean)].join("::");
   return classname ?? suites.filter(Boolean).join("::");
 }

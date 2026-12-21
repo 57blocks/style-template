@@ -136,3 +136,34 @@ test("a list of report paths (one per module) reads the ones there are", () => {
   assert.deepEqual(tests, [{ id: "A::a()", status: "run" }]);
   assert.equal(readReports([path.join(dir, "none-1"), path.join(dir, "none-2")], dir), null);
 });
+
+test("the Jest reporter's report names each test by its file in the project", async () => {
+  const { createRequire } = await import("node:module");
+  const Reporter = createRequire(import.meta.url)("../reporters/jest-junit.cjs");
+  const root = sandbox();
+  const pkg = path.join(root, "services/api");
+  const file = path.join(pkg, "test/orders.spec.ts");
+  new Reporter({ rootDir: pkg }, { outputFile: "../../.style/.gates/reports/ts/services-api.xml" }).onRunComplete(new Set(), {
+    testResults: [
+      {
+        testFilePath: file,
+        testResults: [
+          { ancestorTitles: ["orders", "list"], title: "pages by <id> & date", status: "passed" },
+          { ancestorTitles: [], title: "later", status: "todo" },
+          { ancestorTitles: [], title: "broken", status: "failed" },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(readReports(path.join(root, ".style/.gates/reports/ts"), root), [
+    { id: "services/api/test/orders.spec.ts::orders › list › pages by <id> & date", status: "run" },
+    { id: "services/api/test/orders.spec.ts::later", status: "skipped" },
+    { id: "services/api/test/orders.spec.ts::broken", status: "run" },
+  ]);
+  assert.throws(() => new Reporter({ rootDir: pkg }, {}), /outputFile/);
+});
+
+test("junit: an absolute classname (Vitest's {filepath}) is cut back to the project", () => {
+  const xml = '<testsuites><testsuite name="x"><testcase classname="/repo/clients/web/test/a.spec.tsx" name="a &gt; b"/></testsuite></testsuites>';
+  assert.deepEqual(junitTests(xml, "/repo"), [{ id: "clients/web/test/a.spec.tsx::a > b", status: "run" }]);
+});
