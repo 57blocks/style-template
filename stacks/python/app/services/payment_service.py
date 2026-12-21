@@ -1,4 +1,4 @@
-"""Records payments the payment processor reports, once per paymentRef (BE-023)."""
+"""Records payments the payment processor reports, once per paymentRef."""
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,10 +39,15 @@ class PaymentService:
         report returns the same payment; the ref with another order or amount is
         PaymentConflictError. Returns the payment and whether this call created it."""
         try:
-            p, created = await self._payments.record(req.payment_ref, req.order_id, req.amount)
+            stored, created = await self._payments.record(req.payment_ref, req.order_id, req.amount)
         except OrderMissingError as e:
             raise PaymentOrderNotFoundError from e
-        if (p.order_id, p.amount) != (req.order_id, req.amount):
+        if (stored.order_id, stored.amount) != (req.order_id, req.amount):
             raise PaymentConflictError
-        dto = PaymentDTO(id=p.id, payment_ref=p.payment_ref, order_id=p.order_id, amount=p.amount)
+        dto = PaymentDTO(
+            id=stored.id,
+            payment_ref=stored.payment_ref,
+            order_id=stored.order_id,
+            amount=stored.amount,
+        )
         return dto, created

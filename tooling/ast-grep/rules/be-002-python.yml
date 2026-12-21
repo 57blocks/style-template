@@ -1,0 +1,42 @@
+id: BE-002-python
+language: Python
+severity: error
+message: "BE-002: never build SQL from strings. Pass values as bind parameters: text(\"... WHERE id = :id\"), {\"id\": id}. A SQL fragment shared between queries is an UPPER_CASE constant and may be joined to a literal."
+rule:
+  # SQL text handed to SQLAlchemy's text() or a raw execute.
+  kind: call
+  has:
+    field: function
+    regex: "(^|\\.)(text|execute|executemany|exec_driver_sql)$"
+  all:
+    - has:
+        field: arguments
+        has:
+          any:
+            # An f-string with a substitution other than an UPPER_CASE constant.
+            - kind: string
+              has:
+                kind: interpolation
+                not:
+                  regex: "^\\{\\s*[A-Z][A-Z0-9_]*\\s*\\}$"
+            # + or % with a variable, call or attribute; literals and UPPER_CASE
+            # constants are fine.
+            - kind: binary_operator
+              all:
+                - has:
+                    field: operator
+                    regex: "^[+%]$"
+                - has:
+                    stopBy: end
+                    any:
+                      - kind: identifier
+                        not:
+                          regex: "^[A-Z][A-Z0-9_]*$"
+                      - kind: call
+                      - kind: attribute
+            # "...".format(...)
+            - kind: call
+              has:
+                field: function
+                kind: attribute
+                regex: "\\.format$"

@@ -45,7 +45,7 @@ func regionAPI(t *testing.T, router http.Handler, db *sql.DB) ordertest.RegionAP
 			return parent.String, true
 		},
 		AddOrder: func(region string) {
-			if _, err := db.ExecContext(context.Background(), `INSERT INTO orders (status, owner_id, region) VALUES ('new', 'alice', $1)`, region); err != nil {
+			if _, err := db.ExecContext(context.Background(), `INSERT INTO orders (status, owner_id, region) VALUES ('new', $1, $2)`, ordertest.Alice, region); err != nil {
 				t.Fatalf("add order: %v", err)
 			}
 		},
@@ -101,7 +101,7 @@ func TestListRegionsQueryBudget(t *testing.T) {
 	ordertest.ResetRegions(t, db)
 	regions := service.NewRegionService(repository.NewRegionRepository(db))
 	ordertest.AssertQueryBudget(t, "listRegions", 1, counter, func(n int) { ordertest.SeedRegions(t, db, n) }, func() int {
-		page, err := regions.List(context.Background(), []string{ordertest.SeedRoot}, service.ListQuery{Limit: service.MaxPageSize, Depth: service.NoDepth})
+		page, err := regions.List(context.Background(), []string{ordertest.SeedRoot}, service.ListQuery{Limit: service.MaxPageSize})
 		if err != nil {
 			t.Fatalf("list: %v", err)
 		}

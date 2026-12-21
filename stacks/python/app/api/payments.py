@@ -1,4 +1,4 @@
-"""POST /payments: the payment processor reports a payment (BE-019, BE-023)."""
+"""POST /payments: the payment processor reports a payment, deduplicated on paymentRef."""
 
 from typing import Annotated
 
@@ -28,7 +28,7 @@ async def record_payment(
     response: Response,
     service: Annotated[PaymentService, Depends(get_payment_service)],
 ) -> PaymentDTO:
-    """201 recorded, 200 the same report again (BE-023), 404 no such order, 409 the
+    """201 recorded, 200 the same report again, 404 no such order, 409 the
     ref recorded with another order or amount."""
     try:
         dto, created = await service.record(req)

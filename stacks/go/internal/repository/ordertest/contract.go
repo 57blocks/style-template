@@ -1,6 +1,7 @@
-// Package ordertest holds the BE-008 / BE-009 test helpers: a statement
-// counter on the database connection and two assertions every list and write
-// operation's tests must call (tooling/scripts/check-api-tests.mjs checks they do).
+// Package ordertest holds the contract helpers every stack's tests call for
+// the operations in contracts/api/openapi.yaml: a statement counter on the
+// database connection, seeding and request helpers, and the Assert* contracts
+// (tooling/scripts/check-api-tests.mjs checks each operation's tests call theirs).
 package ordertest
 
 import (
@@ -20,7 +21,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -45,7 +45,7 @@ func (c *QueryCounter) Count() int64 { return c.n.Load() }
 // Reset sets the count to zero.
 func (c *QueryCounter) Reset() { c.n.Store(0) }
 
-// Open connects to dsn with every statement counted, and empties the order tables.
+// Open connects to dsn with every statement counted; Reset empties the tables.
 func Open(t testing.TB, dsn string) (*sql.DB, *QueryCounter) {
 	t.Helper()
 	if dsn == "" {
@@ -70,7 +70,7 @@ func Reset(t testing.TB, db *sql.DB) {
 	}
 }
 
-// AssertQueryBudget proves a list operation has no N+1 (BE-008). It seeds 1
+// AssertQueryBudget proves a list operation has no N+1. It seeds 1
 // row and then 10 rows, lists each time, and fails if the statement count grows
 // with the number of rows or goes over budget. list returns how many rows it
 // listed, so a test that lists nothing can't pass.
@@ -93,7 +93,7 @@ func AssertQueryBudget(t testing.TB, op string, budget int64, counter *QueryCoun
 	}
 }
 
-// AssertIdempotent proves a write operation can be retried safely (BE-009).
+// AssertIdempotent proves a write operation can be retried safely.
 // create performs the write with an idempotency key and returns the id of what
 // it created; stored counts the rows stored for a key.
 func AssertIdempotent(t testing.TB, op string, create func(key string) string, stored func(key string) int) {
@@ -110,10 +110,12 @@ func AssertIdempotent(t testing.TB, op string, create func(key string) string, s
 	}
 }
 
-// Response is what an endpoint test sends back to AssertIdempotentEndpoint.
+// Response is what an endpoint test sends back to AssertIdempotentEndpoint:
+// the HTTP status, and the order's id and status from the body.
 type Response struct {
-	Status int
-	ID     string
+	Status      int
+	ID          string
+	OrderStatus string
 }
 
 // Body returns one of two different createOrder request bodies.
@@ -121,7 +123,7 @@ func Body(variant int) string { return fmt.Sprintf(`{"customerId": %d}`, variant
 
 // ServeJSON sends POST path through h as caller (the X-User-Id header, left
 // out when ""), with the Idempotency-Key header when key != "", and reads the
-// "id" field of the JSON response.
+// "id" and "status" fields of the JSON response.
 func ServeJSON(h http.Handler, path, caller, key, body string) Response {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -134,10 +136,11 @@ func ServeJSON(h http.Handler, path, caller, key, body string) Response {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	var out struct {
-		ID int64 `json:"id"`
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out) //nolint:errcheck // STY-004: error responses have no id; callers check the status.
-	return Response{Status: rec.Code, ID: strconv.FormatInt(out.ID, 10)}
+	return Response{Status: rec.Code, ID: strconv.FormatInt(out.ID, 10), OrderStatus: out.Status}
 }
 
 // Send makes one createOrder request as caller: key "" leaves the header
@@ -152,9 +155,8 @@ const (
 
 // AssertIdempotentEndpoint proves a write endpoint honours Idempotency-Key
 // end to end, through the router, handler, service and repository: the header
-// is required and passed through (BE-010), a reused key with another body is
-// 422 (BE-012), keys belong to their caller (BE-013), and concurrent retries
-// create one result (BE-011).
+// is required and passed through, a reused key with another body is 422,
+// keys belong to their caller, and concurrent retries create one result.
 func AssertIdempotentEndpoint(t testing.TB, op string, send Send, stored func(key string) int) {
 	t.Helper()
 	if r := send(Alice, "", 0); r.Status < 400 || r.Status > 499 {
@@ -170,15 +172,15 @@ func AssertIdempotentEndpoint(t testing.TB, op string, send Send, stored func(ke
 	if n := stored("http-key-1"); n != 1 {
 		t.Errorf("BE-010: %s stored %d rows for the Idempotency-Key header's value, want 1", op, n)
 	}
-	if other := send(Alice, "http-key-2", 0); other.ID == first.ID {
-		t.Errorf("BE-010: %s returned the same result for a different Idempotency-Key; the test doesn't exercise the write", op)
+	if other := send(Alice, "http-key-2", 0); other.Status >= 300 || other.ID == first.ID {
+		t.Errorf("BE-010: %s with a different Idempotency-Key returned %d with id %s (the first key's was %s), want 2xx with another result; the test doesn't exercise the write", op, other.Status, other.ID, first.ID)
 	}
 	assertBodyMismatch(t, op, send, stored, first)
 	assertCallerScope(t, op, send, first)
 	assertConcurrentRetries(t, op, send, stored)
 }
 
-// assertBodyMismatch reuses a key with a different body (BE-012): that is a
+// assertBodyMismatch reuses a key with a different body: that is a
 // client bug, not a retry, and must be refused with 422 without touching the
 // stored order. The original request must still return the original result.
 func assertBodyMismatch(t testing.TB, op string, send Send, stored func(key string) int, first Response) {
@@ -194,7 +196,7 @@ func assertBodyMismatch(t testing.TB, op string, send Send, stored func(key stri
 	}
 }
 
-// assertCallerScope sends Alice's key as Bob, with another body (BE-013).
+// assertCallerScope sends Alice's key as Bob, with another body.
 // Keys are chosen by clients, so two callers will collide: Bob must get his
 // own new order, not Alice's order and not a 422 that reveals her key exists.
 func assertCallerScope(t testing.TB, op string, send Send, alices Response) {
@@ -212,52 +214,11 @@ func assertCallerScope(t testing.TB, op string, send Send, alices Response) {
 	}
 }
 
-// Expiry is what AssertKeyExpiry needs from a stack: create stores a write
-// under key and returns its id, age moves a key's creation back by d, expire
-// runs the cleanup job with ttl, stored counts rows holding key.
-type Expiry struct {
-	Create func(key string) string
-	Age    func(key string, by time.Duration)
-	Expire func(ttl time.Duration)
-	Stored func(key string) int
-}
-
-// AssertKeyExpiry proves the cleanup job releases exactly the expired keys
-// (BE-014). Several keys past the TTL (more than one batch) must be released
-// and usable again; a key just inside the TTL must survive and keep returning
-// its result. A cleanup with its comparison the wrong way round releases live
-// keys, which turns client retries into duplicate writes.
-func AssertKeyExpiry(t testing.TB, op string, ttl time.Duration, e Expiry) {
-	t.Helper()
-	old := map[string]string{}
-	for _, k := range []string{"expiry-old-1", "expiry-old-2", "expiry-old-3"} {
-		old[k] = e.Create(k)
-		e.Age(k, ttl+time.Hour)
-	}
-	fresh := e.Create("expiry-fresh")
-	e.Age("expiry-fresh", ttl-time.Hour)
-	e.Expire(ttl)
-	for k, id := range old {
-		if n := e.Stored(k); n != 0 {
-			t.Errorf("BE-014: after cleanup, %d rows still hold %s's expired key %q; the job must release keys older than %s", n, op, k, ttl)
-		}
-		if again := e.Create(k); again == id {
-			t.Errorf("BE-014: after cleanup, %s with expired key %q returned the old result %s, want a new one", op, k, id)
-		}
-	}
-	if n := e.Stored("expiry-fresh"); n != 1 {
-		t.Errorf("BE-014: cleanup released %s's key %q, which is still inside its TTL of %s: a retry would now write twice", op, "expiry-fresh", ttl)
-	}
-	if again := e.Create("expiry-fresh"); again != fresh {
-		t.Errorf("BE-014: after cleanup, %s with a live key returned %s, want its result %s", op, again, fresh)
-	}
-}
-
-// ConcurrentRetries is how many requests race with one key in BE-011.
+// ConcurrentRetries is how many requests race with one key.
 const ConcurrentRetries = 10
 
 // assertConcurrentRetries sends the same request ConcurrentRetries times at
-// once, as a client that retries on timeout would (BE-011). Every request must
+// once, as a client that retries on timeout would. Every request must
 // succeed with the same result and exactly one row stored. A check-then-insert
 // implementation passes the sequential checks above and fails here.
 func assertConcurrentRetries(t testing.TB, op string, send Send, stored func(key string) int) {
@@ -293,39 +254,64 @@ func assertConcurrentRetries(t testing.TB, op string, send Send, stored func(key
 	}
 }
 
-// AssertSingleFlight proves a scheduled job takes its advisory lock (BE-015):
+// AssertReplayReturnsStored proves a retried write answers with the order as
+// it is stored now: the first request creates the order (201), setOrderStatus
+// then changes the stored order's status, and the retry must show the new
+// order status. A handler that builds the answer itself (order status "new")
+// would hide what the order became.
+func AssertReplayReturnsStored(t testing.TB, op string, send Send, setOrderStatus func(id, orderStatus string)) {
+	t.Helper()
+	const key, orderStatus = "http-key-replay", "shipped"
+	first := send(Alice, key, 0)
+	if first.Status != http.StatusCreated {
+		t.Fatalf("BE-010: %s returned HTTP status %d, want 201; the test doesn't exercise the write", op, first.Status)
+	}
+	setOrderStatus(first.ID, orderStatus)
+	if again := send(Alice, key, 0); again.ID != first.ID || again.OrderStatus != orderStatus {
+		t.Errorf("BE-010: retrying %s returned order %s with order status %q, want order %s with its stored order status %q: answer a retry with the stored row", op, again.ID, again.OrderStatus, first.ID, orderStatus)
+	}
+}
+
+// The single-flight probe is a test-only job for the single-flight helper's
+// tests: ProbeJob takes advisory lock ProbeLock and deletes ProbeOwner's
+// orders. It has its own lock id so it never collides with a real job.
+const (
+	ProbeLock  int64 = 7300001
+	ProbeJob         = "single-flight probe"
+	ProbeOwner       = "single-flight-probe"
+)
+
+// ProbeSeed returns AssertSingleFlight's seed for the probe: one order owned by ProbeOwner.
+func ProbeSeed(t testing.TB, db *sql.DB) func() {
+	return func() {
+		if _, err := db.ExecContext(context.Background(), `INSERT INTO orders (status, owner_id) VALUES ('new', $1)`, ProbeOwner); err != nil {
+			t.Fatalf("seed the probe's order: %v", err)
+		}
+	}
+}
+
+// ProbePending returns AssertSingleFlight's pending for the probe: how many
+// of ProbeOwner's orders are left.
+func ProbePending(t testing.TB, db *sql.DB) func() int {
+	return func() int {
+		var n int
+		if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM orders WHERE owner_id = $1`, ProbeOwner).Scan(&n); err != nil {
+			t.Fatalf("count the probe's orders: %v", err)
+		}
+		return n
+	}
+}
+
+// AssertSingleFlight proves a scheduled job takes its advisory lock:
 // while another session holds lockID, a run must skip and change nothing;
 // with the lock free it must run; and after it finishes the lock must be free
 // again. A run that leaves the lock on a pooled connection makes every later
-// run, on every instance, skip forever. seed stores one expired row, pending
-// counts the rows the job hasn't processed, run runs the job once.
+// run, on every instance, skip forever. seed stores one row for the job to
+// process, pending counts the rows it hasn't processed, run runs the job once.
 func AssertSingleFlight(t testing.TB, job string, db *sql.DB, lockID int64, seed func(), pending func() int, run func() bool) {
 	t.Helper()
-	ctx := context.Background()
-	tryLock := func(c *sql.Conn) bool {
-		var ok bool
-		if err := c.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, lockID).Scan(&ok); err != nil {
-			t.Fatalf("try lock: %v", err)
-		}
-		return ok
-	}
 	seed()
-	other, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatalf("conn: %v", err)
-	}
-	if !tryLock(other) {
-		t.Fatalf("BE-015: lock %d was already held before %s ran", lockID, job)
-	}
-	if run() {
-		t.Errorf("BE-015: %s ran while another instance held its advisory lock %d; take pg_try_advisory_lock first and skip when it's taken", job, lockID)
-	}
-	if n := pending(); n != 1 {
-		t.Errorf("BE-015: %s changed data while another instance held its lock (%d rows left of 1)", job, n)
-	}
-	_, _ = other.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, lockID) //nolint:errcheck // STY-004: closing the conn releases it too.
-	_ = other.Close()                                                      //nolint:errcheck // STY-004: test cleanup.
-
+	assertSkipsWhileHeld(t, job, db, lockID, pending, run)
 	if !run() {
 		t.Errorf("BE-015: %s skipped with its lock free", job)
 	}
@@ -337,12 +323,44 @@ func AssertSingleFlight(t testing.TB, job string, db *sql.DB, lockID int64, seed
 	// that leaked the lock and succeed. A bigint lock id is stored as
 	// classid (high 32 bits) and objid (low 32 bits).
 	var holders int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted
+	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted
 		AND ((classid::bigint << 32) | objid::bigint) = $1`, lockID).Scan(&holders); err != nil {
 		t.Fatalf("pg_locks: %v", err)
 	}
 	if holders > 0 {
 		t.Errorf("BE-015: %s finished but its advisory lock %d is still held by %d session(s): every later run would skip. Unlock on the same connection, even on error", job, lockID, holders)
+	}
+}
+
+// assertSkipsWhileHeld holds lockID on another session, as another instance
+// would, runs the job, and releases the lock again: the run must skip and
+// leave the seeded row alone.
+func assertSkipsWhileHeld(t testing.TB, job string, db *sql.DB, lockID int64, pending func() int, run func() bool) {
+	t.Helper()
+	ctx := context.Background()
+	other, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("conn: %v", err)
+	}
+	var locked bool
+	if err := other.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, lockID).Scan(&locked); err != nil {
+		t.Fatalf("try lock: %v", err)
+	}
+	if !locked {
+		t.Fatalf("BE-015: lock %d was already held before %s ran", lockID, job)
+	}
+	if run() {
+		t.Errorf("BE-015: %s ran while another instance held its advisory lock %d; take pg_try_advisory_lock first and skip when it's taken", job, lockID)
+	}
+	if n := pending(); n != 1 {
+		t.Errorf("BE-015: %s changed data while another instance held its lock (%d rows left of 1)", job, n)
+	}
+	var released bool
+	if err := other.QueryRowContext(ctx, `SELECT pg_advisory_unlock($1)`, lockID).Scan(&released); err != nil || !released {
+		t.Fatalf("release the other session's lock %d: released %v, err %v", lockID, released, err)
+	}
+	if err := other.Close(); err != nil {
+		t.Fatalf("close the other session: %v", err)
 	}
 }
 
@@ -397,11 +415,12 @@ func rawText(raw json.RawMessage) (string, bool) {
 	return string(raw), true
 }
 
-// AssertPageBounds proves a list endpoint is paged (BE-016). With more rows
-// than the maximum page: no limit returns the default page size; limit=max
-// returns max; limit above max, zero, negative or not a number, and a cursor
-// that can't be one (after=-1), is a 4xx (not silently "everything"); and following nextAfter with limit=max visits every
-// row exactly once and ends. seed(n) stores n rows; get(query) sends the request.
+// AssertPageBounds proves a list endpoint is paged. With more rows than the
+// maximum page: no limit returns the default page size; limit=max returns
+// max; limit above max, zero, negative or not a number, a cursor that can't
+// be one (after=-1) are a 4xx (not silently "everything"); and following
+// nextAfter with limit=max visits every row exactly once and ends. seed(n)
+// stores n rows; get(query) sends the request.
 func AssertPageBounds(t testing.TB, op string, maxSize, defaultSize int, seed func(n int), get func(query string) PageResponse) {
 	t.Helper()
 	total := maxSize + 50
@@ -462,13 +481,11 @@ func firstSeen(seen map[string]bool, keys []string) (string, bool) {
 func SeedRegions(t testing.TB, db *sql.DB, n int) {
 	t.Helper()
 	ctx := context.Background()
-	for _, q := range []string{
-		`TRUNCATE payments, order_items, orders, regions`,
-		`INSERT INTO regions (code, parent) VALUES ('` + SeedRoot + `', NULL)`,
-	} {
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			t.Fatalf("seed regions: %v", err)
-		}
+	if _, err := db.ExecContext(ctx, `TRUNCATE payments, order_items, orders, regions`); err != nil {
+		t.Fatalf("seed regions: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO regions (code, parent) VALUES ($1, NULL)`, SeedRoot); err != nil {
+		t.Fatalf("seed regions: %v", err)
 	}
 	if _, err := db.ExecContext(ctx,
 		`INSERT INTO regions (code, parent) SELECT $2 || '-' || lpad(i::text, 4, '0'), $2 FROM generate_series(1, $1 - 1) AS i`,
@@ -484,7 +501,7 @@ const SeedRoot = "pg"
 func SeedOrders(t testing.TB, db *sql.DB, n int) {
 	t.Helper()
 	Reset(t, db)
-	if _, err := db.ExecContext(context.Background(), `INSERT INTO orders (status, owner_id) SELECT 'new', 'alice' FROM generate_series(1, $1)`, n); err != nil {
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO orders (status, owner_id) SELECT 'new', $2 FROM generate_series(1, $1)`, n, Alice); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 }
@@ -507,8 +524,8 @@ type specDoc struct {
 
 // specOp is what the coverage checks need from one spec operation.
 type specOp struct {
-	Protected bool     // needs a caller (BE-017)
-	Roles     []string // x-roles (BE-019)
+	Protected bool     // needs a caller
+	Roles     []string // x-roles
 }
 
 // specOperations reads contracts/api/openapi.yaml: "METHOD /path" → its security and roles.
@@ -553,7 +570,7 @@ func needsCaller(t testing.TB, global []map[string]any, node yaml.Node) bool {
 }
 
 // AssertRouteCoverage proves the router serves only what the spec lists, and
-// guards it (BE-017): every served route must be an operation in specFile (an
+// guards it: every served route must be an operation in specFile (an
 // undocumented route is an unaudited one), every operation must be served,
 // and every operation that needs a caller must answer an anonymous request
 // with 401. routes is what the router really registered (gin's Routes());
@@ -590,8 +607,8 @@ func checkServedRoute(t testing.TB, specFile string, ops map[string]specOp, r Ro
 	}
 }
 
-// AssertOwnerScoped proves an operation never shows one caller another's data
-// (BE-018). Alice creates a resource; she must see it; Bob must not, and his
+// AssertOwnerScoped proves an operation never shows one caller another's data.
+// Alice creates a resource; she must see it; Bob must not, and his
 // answer for her id must be the same as for an id that doesn't exist, so he
 // can't learn that it does. create makes a resource as caller and returns its
 // id; probe makes the request as caller about id and returns the status and
@@ -612,7 +629,7 @@ func AssertOwnerScoped(t testing.TB, op string, create func(caller string) strin
 }
 
 // AssertRoleCoverage proves every route enforces exactly the roles the spec
-// lists in x-roles (BE-019). For each served, protected operation, an
+// lists in x-roles. For each served, protected operation, an
 // authenticated caller with no roles must get 403 when x-roles is non-empty
 // and must not get 403 when it is empty (the code requires a role the spec
 // doesn't list); a caller with the listed roles must not get 401 or 403.
@@ -644,7 +661,7 @@ func checkRoles(t testing.TB, r Route, roles []string, authed func(method, path 
 }
 
 // AssertRowScoped proves an operation shows only rows whose scope attribute
-// lies in the caller's scope (BE-020): one of the caller's values, or below
+// lies in the caller's scope: one of the caller's values, or below
 // one of them in the hierarchy (the regions table: eu → eu-west, eu-central;
 // us → us-east). A row in eu-west must be visible to a caller scoped to
 // eu-west, to eu (its parent), and to [us, eu-west] (any of several, not just
@@ -722,7 +739,7 @@ type RegionAPI struct {
 
 func parentBody(parent string) string { return fmt.Sprintf(`{"parent": %q}`, parent) }
 
-// AssertTreeIntegrity proves writes keep the tree a tree (BE-021), as an
+// AssertTreeIntegrity proves writes keep the tree a tree, as an
 // admin covering eu: moving a region under its own descendant, or under
 // itself, is 409 and changes nothing; deleting a region with sub-regions, or
 // with orders, is 409 and changes nothing.
@@ -770,7 +787,7 @@ func assertNoDeletingUsed(t testing.TB, deleteOp string, api RegionAPI, eu []str
 }
 
 // AssertScopedWrites proves a region admin writes only strictly below the
-// regions they cover (BE-022), as an admin covering eu-west: creating under
+// regions they cover, as an admin covering eu-west: creating under
 // eu-west works; creating under a sibling or under the covered region's
 // parent, moving the covered region itself, moving a region out of the
 // subtree, deleting the covered region or another subtree's region, and any
@@ -796,21 +813,20 @@ func AssertScopedWrites(t testing.TB, putOp, deleteOp string, api RegionAPI) {
 		{http.MethodDelete, "us-east", "", west, "us", "deleting another subtree's region"},
 		{http.MethodPut, "eu-west-c", "eu-west", nil, "", "a caller covering no region"},
 	} {
-		body := ""
+		op, body := deleteOp, ""
 		if c.method == http.MethodPut {
-			body = parentBody(c.parent)
+			op, body = putOp, parentBody(c.parent)
 		}
 		if s := api.Send(c.method, c.code, body, c.scopes); s != http.StatusNotFound {
-			t.Errorf("BE-022: %s %s by a caller covering %v (%s) returned %d, want 404", c.method, c.code, c.scopes, c.why, s)
+			t.Errorf("BE-022: %s of %s by a caller covering %v (%s) returned %d, want 404", op, c.code, c.scopes, c.why, s)
 		}
 		if p, ok := api.Parent(c.code); p != c.wantParent || ok != (c.wantParent != "") {
-			t.Errorf("BE-022: the refused %s %s (%s) changed the tree: parent now %q (exists %v)", c.method, c.code, c.why, p, ok)
+			t.Errorf("BE-022: the refused %s of %s (%s) changed the tree: parent now %q (exists %v)", op, c.code, c.why, p, ok)
 		}
 	}
-	_ = deleteOp
 }
 
-// AssertNaturallyIdempotent proves a PUT and a DELETE can be repeated (BE-023):
+// AssertNaturallyIdempotent proves a PUT and a DELETE can be repeated:
 // the same PUT twice gives one region with the same parent (201, then 200),
 // and a DELETE repeated after it succeeded is 404, not an error, with the
 // region still gone.
@@ -867,8 +883,8 @@ func reachesRoot(api RegionAPI, code string) bool {
 	return false
 }
 
-// AssertConcurrentTreeWrites proves racing writes can't break the tree
-// (BE-024), as an admin covering eu, over a few rounds: two regions are moved
+// AssertConcurrentTreeWrites proves racing writes can't break the tree,
+// as an admin covering eu, over a few rounds: two regions are moved
 // under each other at the same moment (at most one may succeed, and no cycle
 // may remain), and a region is deleted while a child is created under it (no
 // orphan, no 5xx: the losing request gets 404 or 409). Each write's checks are
@@ -933,13 +949,13 @@ type RootAPI struct {
 
 // AssertRootRegionWrites proves creating and deleting top-level regions keeps
 // the tree valid. Creating a root is 201, repeating it 200 with nothing
-// changed; deleting an empty root is 204, then 404 (BE-023). A code that
+// changed; deleting an empty root is 204, then 404. A code that
 // exists under a parent is 409 on create and stays where it is; deleting a
 // sub-region through the root endpoint is 404 and deletes nothing; deleting a
-// root with sub-regions or orders is 409 (BE-021). An invalid code is 400.
+// root with sub-regions or orders is 409. An invalid code is 400.
 // Racing a root creation against a region admin creating the same code, two
 // root creations, and a root deletion against a child being created under it,
-// each end with one region, created once, no orphan and no 5xx (BE-024).
+// each end with one region, created once, no orphan and no 5xx.
 func AssertRootRegionWrites(t testing.TB, putOp, deleteOp string, roots RootAPI, api RegionAPI) {
 	t.Helper()
 	putRoot := roots.Put
@@ -1040,6 +1056,7 @@ func raceRoot(t testing.TB, op string, putRoot func(code string) int, api Region
 	}
 }
 
+// countStatus counts the statuses equal to want.
 func countStatus(statuses []int, want int) int {
 	n := 0
 	for _, s := range statuses {
@@ -1051,7 +1068,7 @@ func countStatus(statuses []int, want int) int {
 }
 
 // AssertScopedFilter proves a hierarchy filter on a row-scoped list narrows
-// the caller's scope and never widens it (BE-020), on the seed tree (eu →
+// the caller's scope and never widens it, on the seed tree (eu →
 // eu-west, eu-central; us → us-east). create adds a region under a parent and
 // returns its code; list sends the request as a caller covering scopes (nil =
 // none) with query. With param=<region> the list holds exactly that region's
@@ -1111,7 +1128,7 @@ func assertFilteredWalk(t testing.TB, op, param string, list func(scopes []strin
 }
 
 // AssertDepthFilter proves a depth filter on a row-scoped list counts levels
-// from the caller's covered regions and never widens the scope (BE-020), on
+// from the caller's covered regions and never widens the scope, on
 // the seed tree (eu → eu-west, eu-central; us → us-east) with a child and a
 // grandchild added under eu-west. depth=0 is the covered regions; each step
 // adds one level below them; a caller covering eu-west never sees its parent
@@ -1200,15 +1217,15 @@ func sortedCodes(rows []regionRow, sort string) []string {
 	return codes
 }
 
-// AssertSortedPaging proves every order of a sortable list pages correctly
-// (BE-016), on the seed tree with two children added under eu-west (so the
+// AssertSortedPaging proves every order of a sortable list pages correctly,
+// on the seed tree with two children added under eu-west (so the
 // parent order has ties to break), as a caller covering eu and us. Each of
 // code, -code, parent and -parent returns the rows in that order, and
 // following nextAfter two rows at a time visits the same rows in the same
 // order, each once: the cursor must carry the sort key and compare in the
 // sort's direction. No sort means code. An unknown sort, a cursor that isn't
 // one, and a cursor from another order are 4xx. Sorting never shows a caller
-// covering eu-west more than its subtree (BE-020), checked first.
+// covering eu-west more than its subtree, checked first.
 func AssertSortedPaging(t testing.TB, op, param string, create func(parent string) string, list func(scopes []string, query string) PageResponse) {
 	t.Helper()
 	a, b := create("eu-west"), create("eu-west")
@@ -1266,13 +1283,13 @@ func assertSortRefusals(t testing.TB, op, param string, list func(scopes []strin
 
 // AssertSearchFilter proves a keyword search matches literally and stays in
 // scope, on the seed tree with two children added under eu-west, as a caller
-// covering eu and us. First the scope (BE-020): a caller covering eu-west
+// covering eu and us. First the scope: a caller covering eu-west
 // searching "eu" sees only eu-west and its children, and a caller without
-// scope nothing. Then the literal match (BE-025): "_", "%", "e_" and a
+// scope nothing. Then the literal match: "_", "%", "e_" and a
 // backslash match no code, because none contains them; a search built with
 // LIKE '%' || q || '%' would treat them as wildcards and match everything.
 // Then the plain behaviour: substrings, case ignored, a keyword over 30
-// characters is a 4xx, and paging keeps the search.
+// characters or an empty one is a 4xx, and paging keeps the search.
 func AssertSearchFilter(t testing.TB, op, param string, create func(parent string) string, list func(scopes []string, query string) PageResponse) {
 	t.Helper()
 	a, b := create("eu-west"), create("eu-west")
@@ -1292,8 +1309,10 @@ func AssertSearchFilter(t testing.TB, op, param string, create func(parent strin
 	check("", both, "west", []string{"eu-west", a, b}, "a substring of the code")
 	check("", both, "EAST", []string{"us-east"}, "case is ignored")
 	check("", both, "zzz", nil, "nothing matches")
-	if got := list(both, param+"="+strings.Repeat("a", 31)); got.Status < 400 || got.Status > 499 {
-		t.Errorf("%s with a 31-character %s returned %d, want 4xx", op, param, got.Status)
+	for _, bad := range []string{param + "=" + strings.Repeat("a", 31), param + "="} {
+		if got := list(both, bad); got.Status < 400 || got.Status > 499 {
+			t.Errorf("%s with %s returned %d, want 4xx: a keyword is 1 to 30 characters", op, bad, got.Status)
+		}
 	}
 	want := []string{"eu", "eu-central", "eu-west", a, b}
 	if got := walkSorted(list, both, param+"=eu"); !slices.Equal(got, want) {
@@ -1309,14 +1328,14 @@ type Sent struct {
 }
 
 // AssertNaturalKeyDedup proves a POST deduplicated on a natural key (a field
-// of the request, x-natural-key) can be repeated safely (BE-023). send(key,
+// of the request, x-natural-key) can be repeated safely. send(key,
 // variant) posts the request with that key; variant 0 and 1 differ in a field
 // other than the key. stored(key) counts the rows with that key. The first
 // request creates (201); the same request again returns the same resource
 // (200), nothing new stored; the key with another body is refused (409 or
-// 422) and changes nothing; ten concurrent first requests with a new key
-// create it once, all answer 2xx with the same id; another key is another
-// resource.
+// 422) and changes nothing; ConcurrentRetries concurrent first requests with
+// a new key create it once, all answer 2xx with the same id; another key is
+// another resource (201).
 func AssertNaturalKeyDedup(t testing.TB, op string, send func(key string, variant int) Sent, stored func(key string) int) {
 	t.Helper()
 	first := send("nk-1", 0)
@@ -1333,31 +1352,27 @@ func AssertNaturalKeyDedup(t testing.TB, op string, send func(key string, varian
 		t.Errorf("BE-023: after repeats of %s, %d rows have the key, want 1", op, n)
 	}
 	assertConcurrentDedup(t, op, send, stored)
-	if next := send("nk-3", 0); next.ID == first.ID {
-		t.Errorf("BE-023: %s with another key returned the first resource %q", op, first.ID)
+	if next := send("nk-3", 0); next.Status != http.StatusCreated || next.ID == first.ID {
+		t.Errorf("BE-023: %s with another key returned %d with id %q (the first key's was %q), want 201 with a new resource", op, next.Status, next.ID, first.ID)
 	}
 }
 
-// assertConcurrentDedup sends ten first requests with one new key at once.
+// assertConcurrentDedup sends ConcurrentRetries first requests with one new key at once.
 func assertConcurrentDedup(t testing.TB, op string, send func(key string, variant int) Sent, stored func(key string) int) {
 	t.Helper()
-	got := make([]Sent, 10)
+	got := make([]Sent, ConcurrentRetries)
 	reqs := make([]func() int, len(got))
 	for i := range reqs {
 		reqs[i] = func() int { got[i] = send("nk-2", 0); return got[i].Status }
 	}
-	race(reqs...)
-	created := 0
+	statuses := race(reqs...)
 	for _, r := range got {
-		if r.Status == http.StatusCreated {
-			created++
-		}
 		if r.Status != http.StatusCreated && r.Status != http.StatusOK || r.ID != got[0].ID {
-			t.Errorf("BE-023: 10 concurrent %s with one key answered %v; want 2xx and one id: a lost race returns the winner's resource", op, got)
+			t.Errorf("BE-023: %d concurrent %s with one key answered %v; want 2xx and one id: a lost race returns the winner's resource", ConcurrentRetries, op, got)
 			return
 		}
 	}
-	if created != 1 || stored("nk-2") != 1 {
-		t.Errorf("BE-023: 10 concurrent %s with one key created %d and stored %d rows, want 1 and 1", op, created, stored("nk-2"))
+	if created, n := countStatus(statuses, http.StatusCreated), stored("nk-2"); created != 1 || n != 1 {
+		t.Errorf("BE-023: %d concurrent %s with one key created %d and stored %d rows, want 1 and 1", ConcurrentRetries, op, created, n)
 	}
 }

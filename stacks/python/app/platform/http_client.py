@@ -1,4 +1,5 @@
-"""The only way the service builds outbound HTTP clients (BE-003)."""
+"""The only way the service builds outbound HTTP clients, so none is built without
+a timeout."""
 
 import httpx
 

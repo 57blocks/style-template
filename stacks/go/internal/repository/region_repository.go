@@ -5,23 +5,21 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // RegionTreeLock is the advisory lock every write to the regions tree takes
-// first (BE-024), so concurrent writes check and change the tree one at a time.
+// first, so concurrent writes check and change the tree one at a time.
 const RegionTreeLock int64 = 4815162343
 
 // ErrRegionInUse means an order still references the region (orders_region_fkey).
 var ErrRegionInUse = errors.New("region in use")
 
-// RegionRepository reads and writes the regions tree (BE-020..024).
+// RegionRepository reads and writes the regions tree.
 type RegionRepository struct {
 	db DBTX
 }
 
-// InTreeLock runs fn in one transaction holding RegionTreeLock (BE-024): the
+// InTreeLock runs fn in one transaction holding RegionTreeLock: the
 // checks fn makes (is it in scope? would it make a cycle? is it in use?) and
 // the write it then does see a tree nobody else is changing. Two admins
 // moving a and b under each other at once would otherwise both pass the
@@ -61,11 +59,7 @@ func NewRegionRepository(db DBTX) *RegionRepository {
 // Subtree returns codes and every region below them. Unknown codes and an
 // empty list give an empty subtree.
 func (r *RegionRepository) Subtree(ctx context.Context, codes []string) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, `WITH RECURSIVE scope(code) AS (
-		SELECT code FROM regions WHERE code = ANY($1)
-		UNION
-		SELECT r.code FROM regions r JOIN scope s ON r.parent = s.code
-	) SELECT code FROM scope`, codes)
+	rows, err := r.db.QueryContext(ctx, RegionScopeSQL+` SELECT code FROM scope`, codes)
 	if err != nil {
 		return nil, fmt.Errorf("subtree: %w", err)
 	}
@@ -94,35 +88,36 @@ type Region struct {
 // order (code, -code, parent, -parent) after the row (AfterParent,
 // AfterCode), or from the start when AfterCode is ""; only the direct
 // sub-regions of Parent unless it is ""; only regions at most Depth levels
-// below a covered region unless it is negative.
+// below a covered region unless Depth is nil.
 type RegionFilter struct {
 	Parent      string
-	Depth       int
+	Depth       *int
 	Limit       int
 	Sort        string
 	AfterParent string
 	AfterCode   string
-	// Search keeps only codes containing it ("" = all), compared literally.
-	Search string
+	// Search keeps only codes containing it (nil = all), compared literally.
+	Search *string
 }
 
 // listSubtreeSQL walks the subtree from the covered regions, counting levels,
 // and stops $5 levels down; a region reached from two covered regions (eu and
 // eu-west) is listed once. The sort picks one of four fixed orders and the
 // keyset condition that matches it: the statement is the same text for every
-// request, so no part of the request becomes SQL (BE-002). parent is ""
-// for a top-level region, so it sorts and compares like any other value. The
+// request, so no part of the request becomes SQL. parent is "" for a
+// top-level region, so it sorts and compares like any other value. The
 // search uses strpos, a plain substring test: unlike LIKE, a % or _ in the
-// keyword is just a character, never a wildcard (BE-025).
+// keyword is just a character, never a wildcard. A NULL depth or search
+// means that filter isn't applied.
 const listSubtreeSQL = `WITH RECURSIVE scope(code, parent, depth) AS (
 		SELECT code, parent, 0 FROM regions WHERE code = ANY($1)
 		UNION ALL
 		SELECT r.code, r.parent, s.depth + 1 FROM regions r JOIN scope s ON r.parent = s.code
-		WHERE $5::int < 0 OR s.depth < $5::int
+		WHERE $5::int IS NULL OR s.depth < $5::int
 	)
 	SELECT code, parent FROM (
 		SELECT DISTINCT code, coalesce(parent, '') AS parent FROM scope
-		WHERE ($4 = '' OR parent = $4) AND ($8 = '' OR strpos(code, lower($8)) > 0)
+		WHERE ($4 = '' OR parent = $4) AND ($8::text IS NULL OR strpos(code, lower($8)) > 0)
 	) d
 	WHERE $2 = ''
 	   OR ($6 = 'code' AND code > $2) OR ($6 = '-code' AND code < $2)
@@ -133,9 +128,9 @@ const listSubtreeSQL = `WITH RECURSIVE scope(code, parent, depth) AS (
 	         CASE WHEN $6 = '-parent' THEN parent END DESC, CASE WHEN $6 = '-parent' THEN code END DESC
 	LIMIT $3`
 
-// ListSubtree returns a page of the subtree of covered in one statement
-// (BE-008): keyset paging in the requested order (BE-016), and only regions in
-// the caller's subtree (BE-020). The parent and depth filters apply inside
+// ListSubtree returns a page of the subtree of covered in one statement:
+// keyset paging in the requested order, and only regions in the caller's
+// subtree. The parent and depth filters apply inside
 // that subtree, so they narrow the scope and can never widen it. The subtree
 // is walked on every page; a regions tree is small enough for that.
 func (r *RegionRepository) ListSubtree(ctx context.Context, covered []string, f RegionFilter) ([]Region, error) {
@@ -179,19 +174,6 @@ func (r *RegionRepository) InsertRoot(ctx context.Context, code string) error {
 	return nil
 }
 
-// Exists reports whether code is a region.
-func (r *RegionRepository) Exists(ctx context.Context, code string) (bool, error) {
-	var parent sql.NullString
-	err := r.db.QueryRowContext(ctx, `SELECT parent FROM regions WHERE code = $1`, code).Scan(&parent)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("region %s: %w", code, err)
-	}
-	return true, nil
-}
-
 // Upsert creates code under parent, or moves it there; it reports whether it created it.
 func (r *RegionRepository) Upsert(ctx context.Context, code, parent string) (bool, error) {
 	var created bool
@@ -208,8 +190,7 @@ func (r *RegionRepository) Upsert(ctx context.Context, code, parent string) (boo
 // written without the tree lock) makes the foreign key refuse: ErrRegionInUse.
 func (r *RegionRepository) Delete(ctx context.Context, code string) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM regions WHERE code = $1`, code)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+	if isForeignKeyViolation(err) {
 		return ErrRegionInUse
 	}
 	if err != nil {

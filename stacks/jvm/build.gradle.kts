@@ -27,8 +27,8 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
 }
 
-// `-PruntimeFixtures` runs the BE-008/BE-009 contract against the deliberately
-// broken repository in fixtures/runtime; `make verify` requires it to fail.
+// `-PruntimeFixtures` runs the contract tests against the deliberately broken
+// implementations in fixtures/runtime; `make verify` requires each of them to fail.
 val runtimeFixtures = project.hasProperty("runtimeFixtures")
 if (runtimeFixtures) sourceSets { test { java.srcDir("fixtures/runtime/java") } }
 
@@ -55,6 +55,10 @@ val kotlinSrc = if (fixtures) "fixtures/violations/kotlin" else "src/main/kotlin
 
 sourceSets { main { java.setSrcDirs(listOf(javaSrc)) } }
 
+// Test code is checked too, with the test rules: tests wire repositories into
+// controllers and spell out the values they check (status codes, sizes).
+// The fixtures stay out: they are compiled into the test source set only with
+// -PruntimeFixtures, and they break rules on purpose.
 checkstyle {
     toolVersion = pin("checkstyle")
     configFile = file("config/checkstyle.xml")
@@ -71,9 +75,19 @@ pmd {
     isIgnoreFailures = fixtures
 }
 
+tasks.named<Checkstyle>("checkstyleTest") {
+    configFile = file("config/checkstyle-test.xml")
+    source = fileTree("src/test/java")
+}
+
+tasks.named<Pmd>("pmdTest") {
+    ruleSetFiles = files("config/pmd-test.xml")
+    source = fileTree("src/test/java")
+}
+
 spotless {
     java {
-        target(if (fixtures) "fixtures/unformatted/**/*.java" else "src/main/java/**/*.java")
+        target(if (fixtures) "fixtures/unformatted/**/*.java" else "src/*/java/**/*.java")
         palantirJavaFormat(pin("palantir-java-format"))
     }
     kotlin {
@@ -94,12 +108,6 @@ tasks.withType<Detekt>().configureEach {
     reports { xml.required = true; html.required = false; sarif.required = false; md.required = false; txt.required = false }
 }
 
-// Run-once entrypoint of the key cleanup job (contracts/deploy/jobs.yaml); reads DATABASE_URL (a JDBC URL).
-tasks.register<JavaExec>("runExpireIdempotencyKeys") {
-    classpath = sourceSets.main.get().runtimeClasspath
-    mainClass = "com.example.jobs.ExpireIdempotencyKeys"
-}
-
 tasks.register("styleCheck") {
-    dependsOn("spotlessCheck", "checkstyleMain", "pmdMain", "detekt")
+    dependsOn("spotlessCheck", "checkstyleMain", "pmdMain", "checkstyleTest", "pmdTest", "detekt")
 }

@@ -35,8 +35,8 @@
   including 10 concurrent retries: BE-011). Implement idempotent writes with
   `INSERT … ON CONFLICT DO NOTHING`, never check-then-insert, and store a
   fingerprint of the request with the key: the same key with another body is
-  422 (BE-012). Keys are unique per caller (BE-013); write operations declare
-  `x-idempotency-ttl` and get an `assertKeyExpiry` test of the cleanup job (BE-014).
+  422 (BE-012). Keys are unique per caller (BE-013) and stay on the row they
+  created.
   Helpers: `stacks/go/internal/repository/ordertest`, `stacks/python/tests/contract.py`,
   `stacks/ts/test/contract.ts`, `stacks/jvm/src/test/java/.../OrderContract.java`.
   Run them with `make test-db` (starts a local Postgres in Docker).
@@ -56,7 +56,8 @@
   their values and everything below them in the hierarchy table (recursive
   CTE, parent → child, never upwards). A caller without the attribute sees
   nothing, never everything (BE-020). SQL fragments shared between queries are
-  UPPER_CASE constants; anything else concatenated into SQL is BE-002.
+  named constants (UPPER_CASE; in Go, whose names are never all caps, a const
+  ending in `SQL`); anything else concatenated into SQL is BE-002.
 - Region management (`/admin/regions`): a region admin writes only strictly
   below the regions they cover, never those regions themselves (BE-022); moves
   that create cycles and deletes of regions in use are 409 (BE-021). PUT and
@@ -88,8 +89,10 @@
   move. `DELETE /admin/root-regions/{code}` deletes only an empty top-level
   region: 409 while it has sub-regions or orders, 404 for a sub-region
   (BE-021, BE-023, BE-024).
-- Scheduled jobs are declared in `contracts/deploy/jobs.yaml` with a run-once entrypoint
-  per stack. Each run takes its advisory lock (`lockId`) on one pinned
+- Scheduled jobs are declared in `contracts/deploy/jobs.yaml` with their own
+  `lockId` and a run-once entrypoint per stack. A job does its work through
+  the stack's single-flight helper (`platform/singleflight`, `single_flight`,
+  `single-flight`, `SingleFlight`), which takes the lock on one pinned
   connection, skips when it is taken, and unlocks on that connection even on
   error (BE-015). Test it with `assertSingleFlight`.
 - Postgres schema changes: add a new file in `contracts/db/migrations/`. Never edit or
@@ -101,8 +104,9 @@
   comment saying why the text is safe; never use it to skip a parameter.
   Likewise `// STY-007: <reason>` for an environment read the config module
   can't serve (a decorator argument evaluated before injection). Never
-  branch on `NODE_ENV === "test"`: build the app with `createApp({ logger })`
-  (`stacks/ts/src/app.ts`) and keep `main.ts` free of test branches.
+  branch on `NODE_ENV === "test"`: build the app with
+  `createApp({ logger, databaseUrl })` (`stacks/ts/src/app.ts`) and keep
+  `main.ts` free of test branches.
 - Don't silence a finding. If a suppression is truly needed, name the rule and
   give the reason (`STY-004`); the linters reject anything less.
 - `rules/levels.json` turns rules down for this project (warn or off, with a

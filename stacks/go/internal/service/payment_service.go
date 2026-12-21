@@ -47,7 +47,7 @@ func NewPaymentService(payments PaymentStore) *PaymentService {
 	return &PaymentService{payments: payments}
 }
 
-// Record stores a payment once per paymentRef, its natural key (BE-023): a
+// Record stores a payment once per paymentRef, its natural key: a
 // repeat of the same report returns the same payment, the same ref with
 // another order or amount is ErrPaymentConflict. It reports whether this call
 // created the payment.

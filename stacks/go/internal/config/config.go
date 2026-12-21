@@ -1,4 +1,4 @@
-// Package config is the only place that reads the environment (STY-007).
+// Package config is the only place that reads the environment.
 package config
 
 import (

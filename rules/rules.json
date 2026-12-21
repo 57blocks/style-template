@@ -389,7 +389,7 @@
           "gosec:G202"
         ],
         "python": [
-          "S608"
+          "BE-002-python"
         ],
         "ts": [
           "BE-002-ts"
@@ -619,29 +619,8 @@
       },
       "title_zh": "幂等 key 按调用者隔离"
     },
-    "BE-014": {
-      "title": "Idempotency keys expire: a TTL in the spec and a cleanup job that releases only expired keys",
-      "native": {
-        "api": [
-          "api-tests:BE-014"
-        ],
-        "go": [
-          "runtime"
-        ],
-        "python": [
-          "runtime"
-        ],
-        "ts": [
-          "runtime"
-        ],
-        "java": [
-          "runtime"
-        ]
-      },
-      "title_zh": "幂等 key 会过期：spec 里声明 TTL，清理任务只释放已过期的 key"
-    },
     "BE-015": {
-      "title": "Scheduled jobs are declared, run often enough, and single-flight across instances",
+      "title": "Scheduled jobs are declared and single-flight across instances",
       "native": {
         "jobs": [
           "jobs:BE-015"
@@ -659,7 +638,7 @@
           "runtime"
         ]
       },
-      "title_zh": "定时任务有声明、运行频率足够，并且跨实例只会单实例运行"
+      "title_zh": "定时任务有声明，并且跨实例只会单实例运行"
     },
     "BE-016": {
       "title": "List operations are paged: a bounded limit with a default, and a cursor",

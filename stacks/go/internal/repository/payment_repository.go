@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Payment is a row of the payments table.
@@ -19,7 +17,7 @@ type Payment struct {
 // ErrOrderMissing means the payment names an order that doesn't exist (payments_order_id_fkey).
 var ErrOrderMissing = errors.New("order missing")
 
-// PaymentRepository records payments once per payment_ref (BE-023).
+// PaymentRepository records payments once per payment_ref.
 type PaymentRepository struct {
 	db DBTX
 }
@@ -38,9 +36,8 @@ func (r *PaymentRepository) Record(ctx context.Context, p Payment) (Payment, boo
 		`INSERT INTO payments (payment_ref, order_id, amount) VALUES ($1, $2, $3)
 		 ON CONFLICT (payment_ref) DO NOTHING RETURNING id`,
 		p.PaymentRef, p.OrderID, p.Amount).Scan(&p.ID)
-	var pgErr *pgconn.PgError
 	switch {
-	case errors.As(err, &pgErr) && pgErr.Code == "23503":
+	case isForeignKeyViolation(err):
 		return Payment{}, false, ErrOrderMissing
 	case err == nil:
 		return p, true, nil

@@ -42,7 +42,7 @@ class BadListRegionsTest {
                 return byCode(covered, f);
             }
             if (mode.equals("depthFromTop")) {
-                return f.depth() < 0 ? super.listSubtree(covered, f) : fromTop(f);
+                return f.depth() == null ? super.listSubtree(covered, f) : fromTop(f);
             }
             if (mode.equals("filter") && f.parent().isEmpty()) {
                 return super.listSubtree(covered, f);

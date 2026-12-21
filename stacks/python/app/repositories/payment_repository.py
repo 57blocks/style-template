@@ -1,4 +1,4 @@
-"""Records payments once per payment_ref (BE-023)."""
+"""Records payments once per payment_ref."""
 
 from dataclasses import dataclass
 

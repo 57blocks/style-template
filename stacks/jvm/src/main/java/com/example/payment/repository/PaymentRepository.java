@@ -6,7 +6,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** Records payments once per payment_ref (BE-023). */
+/** Records payments once per payment_ref. */
 @Repository
 public class PaymentRepository {
     /** A row of the payments table. */

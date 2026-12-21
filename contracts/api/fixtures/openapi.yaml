@@ -23,7 +23,7 @@ paths:
         "200": { description: A customer }
   /orders/{id}:
     delete:
-      # expect: BE-009, BE-010, BE-011, BE-012, BE-013, BE-014
+      # expect: BE-009, BE-010, BE-011, BE-012, BE-013
       operationId: cancelOrder
       responses:
         "204": { description: Cancelled }

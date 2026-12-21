@@ -138,13 +138,6 @@ when the code runs against a database. They are enforced in three layers:
      and not a 422 that would tell him her key exists. Keys are unique per
      `(idempotency_scope, idempotency_key)` (migration V6), the scope being the
      caller (`X-User-Id` stands in for real authentication).
-   - `assertKeyExpiry` (BE-014) tests the cleanup job: three keys past the TTL
-     (more than one batch) must be released and usable again, and a key one
-     hour inside the TTL must survive and keep returning its result. Without
-     that fresh key, a job that releases everything would pass. The TTL is
-     `x-idempotency-ttl` in the spec (the lint requires it on every write); the
-     job releases keys, not orders, in batches with `FOR UPDATE SKIP LOCKED`,
-     using a partial index on `created_at`.
 
 #### Paging (BE-016)
 
@@ -474,21 +467,28 @@ assembled in the test, so the wiring under test is the one that ships.
 
 #### Scheduled jobs (BE-015)
 
-The cleanup runs as a scheduled job, declared once in
-[`contracts/deploy/jobs.yaml`](../deploy/jobs.yaml): name, the TTL it enforces, a cron
-schedule, an advisory lock id, and a run-once entrypoint per stack (a `cmd/`
+A scheduled job is declared in
+[`contracts/deploy/jobs.yaml`](../deploy/jobs.yaml): a name, a cron schedule, an
+advisory lock id of its own, and a run-once entrypoint per stack (a `cmd/`
 binary, `python -m`, a compiled Node script, a Gradle `JavaExec` task). Any
 scheduler runs those commands; `tooling/scripts/render-cronjobs.mjs <stack> --image …`
-renders Kubernetes CronJobs (`concurrencyPolicy: Forbid`).
+renders Kubernetes CronJobs (`concurrencyPolicy: Forbid`). The template itself
+declares no job.
 
-- **Statically** (`make check-jobs`, in `make check`): every operation with
-  `x-idempotency-ttl` has a job that enforces it; the schedule runs at least
-  every TTL/2; the job has a lock id, and every stack has an entrypoint whose
-  job code uses that id.
-- **At run time** (`assertSingleFlight`): with another session holding the
-  lock, a run must skip and change nothing; with it free, it must run; and
-  afterwards `pg_locks` must show no holder. Broken fixtures: a job without the
-  lock, and one that never unlocks.
+A job does its work through its stack's single-flight helper
+(`internal/platform/singleflight`, `app/platform/single_flight.py`,
+`src/platform/single-flight.ts`, `com.example.platform.SingleFlight`). The
+helper pins one connection and takes the lock on it through a lock repository
+(the lock statements are SQL, so they live in a repository like any other),
+skips while another instance holds it, and unlocks on that connection even
+when the work fails.
+
+- **Statically** (`make check-jobs`, in `make check`): every job has a schedule
+  and a lock id no other job takes, and every stack has an entrypoint file.
+- **At run time** (`assertSingleFlight`): each stack's helper runs a test-only
+  job. With another session holding the lock, a run must skip and change
+  nothing; with it free, it must run; and afterwards `pg_locks` must show no
+  holder. Broken fixtures: a job without the lock, and one that never unlocks.
 - **For real**: `make verify` runs every entrypoint command in `jobs.yaml`
   against the test database, so the scheduler's commands are known to work.
 
@@ -505,9 +505,9 @@ in-process on every replica would still overlap.
    (never reads the header) must fail naming BE-010, and a check-then-insert
    endpoint (with a 50 ms pause between its two statements, standing in for
    production latency) must fail naming BE-011, and an endpoint that keys on
-   the header alone (ON CONFLICT, no fingerprint) must fail naming BE-012, the
-   golden service called with one scope for everybody must fail naming BE-013,
-   and a cleanup job with its comparison reversed must fail naming BE-014.
+   the header alone (ON CONFLICT, no fingerprint) must fail naming BE-012, and
+   the golden service called with one scope for everybody must fail naming
+   BE-013.
 
 | | Go | Python | TS | Java |
 |---|---|---|---|---|
@@ -561,9 +561,10 @@ project to the rules without flagging what it doesn't choose:
   `process.env.NODE_ENV === "test"` (to silence the logger, or not to listen
   when a test imports `main.ts`) holds a test branch in production code, and
   an exemption would also let it read secrets past the config module's
-  checks. The fix is structural: `src/app.ts` exports `createApp({ logger })`;
-  `src/main.ts` loads the config, calls it and listens, with no branch; a
-  test builds the app itself (`createApp({ logger: false })`, or
+  checks. The fix is structural: `src/app.ts` exports
+  `createApp({ logger, databaseUrl })`; `src/main.ts` loads the config, calls
+  it and listens, with no branch; a
+  test builds the app itself (`createApp({ logger: false, databaseUrl })`, or
   `Test.createTestingModule` to override providers) and never imports
   `main.ts`. The STY-007 message says so.
 - **Lint a project with its own TypeScript.** TypeScript 6 doesn't load
@@ -875,10 +876,11 @@ The checks below are what a rule change gets wrong most often.
   requires a variable or call in a concatenation, so two constants split over
   lines (`"INSERT …" + " ON CONFLICT …"`) pass. When the finding is right
   (STY-008 on a long function), fix the code.
-- **Constant SQL fragments are not injection.** An UPPER_CASE name is a
-  constant SQL fragment and may be concatenated; any other variable, field
-  or call may not (BE-002). Python keeps one literal (adjacent strings),
-  because Ruff's S608 isn't ours to change.
+- **Constant SQL fragments are not injection.** A named constant is a SQL
+  fragment and may be concatenated: UPPER_CASE, or in Go a const ending in
+  `SQL` (Go names are never all caps). Any other variable, field or call may
+  not (BE-002). Python's check is an ast-grep rule rather than Ruff's S608,
+  which flags every concatenation and can't tell a constant from input.
 - **Tree-sitter can misread a construct.** It parses Kysely's typed tagged
   template (`` sql<string>`…` ``) as comparisons, so BE-002's concatenation
   branch requires a `+`.
@@ -935,7 +937,7 @@ The checks below are what a rule change gets wrong most often.
 - **Never run a formatter over the fixtures.** `fixtures/unformatted` and the
   import-order fixtures are wrong on purpose; `golangci-lint fmt ./...` or
   `ruff format fixtures` "fixes" them, and STY-001/STY-002 stop firing.
-  Format through `make fmt`, which touches only production code.
+  Format through `make fmt`, which formats code and tests and never the fixtures.
 - **Build before you list.** Compute a list of compiled tests after the step
   that compiles them, and treat an empty list as an error: `node --test` with
   no files searches the whole directory and runs the `.ts` sources, which
@@ -984,9 +986,6 @@ The checks below are what a rule change gets wrong most often.
   nothing and the coverage check fails loudly, the safe way to break.
 - **The rules check the template's own tests.** A controller missing from the
   route-coverage test shows up as BE-017 ("in the spec but not served").
-- **An expiry test needs a key that must survive.** Testing only that old
-  keys go away accepts a job that deletes everything, which is worse than one
-  that deletes nothing: live retries then write twice.
 
 ### Databases and concurrency
 

@@ -22,16 +22,18 @@ async def test_bad_create_order_endpoint(db: tuple[AsyncSession, QueryCounter]) 
 
     @app.post("/orders", status_code=201)
     async def create() -> dict[str, int]:
-        return {"id": await repo.create("alice", f"generated-{next(_seq)}", "fingerprint", 1)}
+        order = await repo.create("alice", f"generated-{next(_seq)}", "fingerprint", 1)
+        return {"id": order.id}
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
-        async def send(caller: str, key: str | None, variant: int) -> tuple[int, str]:
+        async def send(caller: str, key: str | None, variant: int) -> tuple[int, str, str]:
             headers = {"X-User-Id": caller}
             if key is not None:
                 headers["Idempotency-Key"] = key
             resp = await client.post("/orders", headers=headers, json=body(variant))
-            return resp.status_code, str(resp.json().get("id"))
+            data = resp.json()
+            return resp.status_code, str(data.get("id")), str(data.get("status"))
 
         async def stored(key: str) -> int:
             result = await session.execute(

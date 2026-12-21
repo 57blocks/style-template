@@ -26,7 +26,7 @@ class BadOrderEndpointTest {
         @PostMapping("/orders")
         ResponseEntity<Map<String, Long>> create() {
             return ResponseEntity.status(HttpStatus.CREATED)
-                    .body(Map.of("id", repo.create("alice", "generated-" + seq.incrementAndGet(), "fingerprint", 1)));
+                    .body(Map.of("id", repo.create(OrderContract.ALICE, "generated-" + seq.incrementAndGet(), "fingerprint", 1).id()));
         }
     }
 

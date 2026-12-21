@@ -20,15 +20,12 @@
     "example.com/styletemplate/internal/http::TestRootRegionWrites",
     "example.com/styletemplate/internal/http::TestRouteCoverage",
     "example.com/styletemplate/internal/http::TestSupportOrdersRowScoped",
-    "example.com/styletemplate/internal/jobs::TestExpireIdempotencyKeysSingleFlight",
+    "example.com/styletemplate/internal/platform/singleflight::TestRunIsSingleFlight",
     "example.com/styletemplate/internal/repository::TestCreateOrderIdempotent",
-    "example.com/styletemplate/internal/repository::TestCreateOrderKeyExpiry",
     "example.com/styletemplate/internal/repository::TestListOrdersQueryBudget"
   ],
   "jvm": [
-    "com.example.jobs.ExpireIdempotencyKeysTest::expireIdempotencyKeysIsSingleFlight()",
     "com.example.order.repository.OrderRepositoryTest::createOrderIsIdempotent()",
-    "com.example.order.repository.OrderRepositoryTest::createOrderKeysExpire()",
     "com.example.order.repository.OrderRepositoryTest::listOrdersStaysWithinItsQueryBudget()",
     "com.example.order.web.OrderControllerTest::createOrderEndpointHonoursIdempotencyKey()",
     "com.example.order.web.OrderControllerTest::everyRouteEnforcesItsRoles()",
@@ -37,6 +34,8 @@
     "com.example.order.web.OrderControllerTest::ordersAreOwnerScoped()",
     "com.example.order.web.OrderControllerTest::recordPaymentIsDeduplicatedOnPaymentRef()",
     "com.example.order.web.OrderControllerTest::supportOrdersAreRegionScoped()",
+    "com.example.platform.SingleFlightTest::probeJobIsSingleFlight()",
+    "com.example.platform.SingleFlightTest::unlockOfALockNoLongerHeldFails()",
     "com.example.region.web.RegionControllerTest::listRegionsDepthFilterStaysInScope()",
     "com.example.region.web.RegionControllerTest::listRegionsHasNoNPlusOne()",
     "com.example.region.web.RegionControllerTest::listRegionsIsPaged()",
@@ -51,9 +50,7 @@
     "com.example.region.web.RegionControllerTest::rootRegionWrites()"
   ],
   "python": [
-    "tests.test_jobs::test_expire_idempotency_keys_single_flight",
     "tests.test_order_repository::test_create_order_idempotent",
-    "tests.test_order_repository::test_create_order_key_expiry",
     "tests.test_order_repository::test_list_orders_query_budget",
     "tests.test_orders_api::test_create_order_endpoint_idempotent",
     "tests.test_orders_api::test_list_orders_endpoint_paging",
@@ -73,7 +70,8 @@
     "tests.test_regions_api::test_region_scoped_writes",
     "tests.test_regions_api::test_region_tree_integrity",
     "tests.test_regions_api::test_region_writes_naturally_idempotent",
-    "tests.test_regions_api::test_root_region_writes"
+    "tests.test_regions_api::test_root_region_writes",
+    "tests.test_single_flight::test_run_single_flight_is_single_flight"
   ],
   "ts": [
     "stacks/ts/test/counters.test.ts::Kysely built elsewhere: kyselyQueryCounter's plugin counts on db.withPlugin",
@@ -86,7 +84,6 @@
     "stacks/ts/test/frameworks.test.ts::Fastify: a route missing from the spec and a missing role check fail",
     "stacks/ts/test/frameworks.test.ts::Fastify: collectFastifyRoutes lists routes, prefixes included, HEAD left out",
     "stacks/ts/test/frameworks.test.ts::Fastify: route and role coverage pass on a conforming app",
-    "stacks/ts/test/jobs.test.ts::expire-idempotency-keys is single-flight",
     "stacks/ts/test/orders.api.test.ts::createOrder endpoint honours Idempotency-Key",
     "stacks/ts/test/orders.api.test.ts::every route enforces its x-roles",
     "stacks/ts/test/orders.api.test.ts::every route is in the spec and needs a caller",
@@ -95,7 +92,6 @@
     "stacks/ts/test/orders.api.test.ts::recordPayment is deduplicated on paymentRef",
     "stacks/ts/test/orders.api.test.ts::support orders are region-scoped",
     "stacks/ts/test/orders.repository.test.ts::createOrder is idempotent",
-    "stacks/ts/test/orders.repository.test.ts::createOrder keys expire",
     "stacks/ts/test/orders.repository.test.ts::listOrders stays within its query budget",
     "stacks/ts/test/regions.api.test.ts::listRegions depth filter stays in scope",
     "stacks/ts/test/regions.api.test.ts::listRegions has no N+1",
@@ -108,6 +104,7 @@
     "stacks/ts/test/regions.api.test.ts::region tree integrity",
     "stacks/ts/test/regions.api.test.ts::region writes are naturally idempotent",
     "stacks/ts/test/regions.api.test.ts::region writes are safe under concurrency",
-    "stacks/ts/test/regions.api.test.ts::root region writes"
+    "stacks/ts/test/regions.api.test.ts::root region writes",
+    "stacks/ts/test/single-flight.test.ts::runSingleFlight is single-flight"
   ]
 }

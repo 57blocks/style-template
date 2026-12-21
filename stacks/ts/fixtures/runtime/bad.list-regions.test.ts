@@ -49,7 +49,7 @@ class UnscopedRegions extends RegionsRepository {
       return rows.map((r) => ({ code: r.code, parent: r.parent === "" ? null : r.parent }));
     }
     if (this.mode === "depthFromTop") {
-      if (p.depth < 0) return super.listSubtree(covered, p);
+      if (p.depth === undefined) return super.listSubtree(covered, p);
       const { rows } = await pool.query<{ code: string; parent: string | null }>(
         "WITH RECURSIVE t(code, parent, depth) AS (SELECT code, parent, 0 FROM regions WHERE parent IS NULL UNION ALL SELECT r.code, r.parent, t.depth + 1 FROM regions r JOIN t ON r.parent = t.code) SELECT code, parent FROM t WHERE depth <= $3 AND code > $1 ORDER BY code LIMIT $2",
         [p.after, p.limit, p.depth],

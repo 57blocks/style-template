@@ -1,5 +1,3 @@
-from collections.abc import AsyncIterator
-
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -7,74 +5,70 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.dependencies import get_session
+from app.api.auth import ROLE_SUPPORT
+from app.api.payments import ROLE_PAYMENT_PROCESSOR
 from app.repositories.order_repository import OrderRepository
-from app.main import create_app
-from app.services.order_service import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from app.services.paging import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from tests.contract import (
     ALICE,
     QueryCounter,
-    assert_owner_scoped,
-    assert_role_coverage,
-    assert_row_scoped,
-    assert_route_coverage,
-    served_routes,
     assert_idempotent_endpoint,
     assert_natural_key_dedup,
+    assert_owner_scoped,
     assert_page_bounds,
+    assert_replay_returns_stored,
+    assert_role_coverage,
+    assert_route_coverage,
+    assert_row_scoped,
     body,
     reset,
     seed_orders,
+    served_routes,
 )
-
 
 SPEC = str(Path(__file__).resolve().parents[3] / "contracts" / "api" / "openapi.yaml")
 
 
-async def test_create_order_endpoint_idempotent(db: tuple[AsyncSession, QueryCounter]) -> None:
+async def test_create_order_endpoint_idempotent(
+    db: tuple[AsyncSession, QueryCounter],
+    app: FastAPI,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
     session, _ = db
     await reset(session)
-    # One session per request, as in production (app/dependencies.py), on the test database.
-    maker = async_sessionmaker(session.bind, expire_on_commit=False)
-
-    async def test_session() -> AsyncIterator[AsyncSession]:
-        async with maker() as s:
-            yield s
-            await s.commit()
-
-    app = create_app()
-    app.dependency_overrides[get_session] = test_session
-
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
-        async def send(caller: str, key: str | None, variant: int) -> tuple[int, str]:
+        async def send(caller: str, key: str | None, variant: int) -> tuple[int, str, str]:
             headers = {"X-User-Id": caller}
             if key is not None:
                 headers["Idempotency-Key"] = key
             resp = await client.post("/orders", headers=headers, json=body(variant))
-            return resp.status_code, str(resp.json().get("id"))
+            data = resp.json()
+            return resp.status_code, str(data.get("id")), str(data.get("status"))
 
         async def stored(key: str) -> int:
-            async with maker() as s:
+            async with sessions() as s:
                 result = await s.execute(
                     text("SELECT count(*) FROM orders WHERE idempotency_key = :k"), {"k": key}
                 )
                 return int(result.scalar_one())
 
+        async def set_status(id_: str, status: str) -> None:
+            async with sessions() as s:
+                await s.execute(
+                    text("UPDATE orders SET status = :s WHERE id = :id"),
+                    {"s": status, "id": int(id_)},
+                )
+                await s.commit()
+
         await assert_idempotent_endpoint("createOrder", send, stored)
+        await assert_replay_returns_stored("createOrder", send, set_status)
 
 
-async def test_list_orders_endpoint_paging(db: tuple[AsyncSession, QueryCounter]) -> None:
+async def test_list_orders_endpoint_paging(
+    db: tuple[AsyncSession, QueryCounter], app: FastAPI
+) -> None:
     session, _ = db
-    maker = async_sessionmaker(session.bind, expire_on_commit=False)
-
-    async def test_session() -> AsyncIterator[AsyncSession]:
-        async with maker() as s:
-            yield s
-            await s.commit()
-
-    app = create_app()
-    app.dependency_overrides[get_session] = test_session
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
         async def get(query: str) -> tuple[int, list[int], int | None]:
@@ -83,26 +77,15 @@ async def test_list_orders_endpoint_paging(db: tuple[AsyncSession, QueryCounter]
             return resp.status_code, [o["id"] for o in data.get("items", [])], data.get("nextAfter")
 
         await assert_page_bounds(
-            "listOrders", MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE, lambda n: seed_orders(session, n), get
+            "listOrders",
+            MAX_PAGE_SIZE,
+            DEFAULT_PAGE_SIZE,
+            lambda n: seed_orders(session, n),
+            get,
         )
 
 
-def _app_with_test_sessions(session: AsyncSession) -> FastAPI:
-    maker = async_sessionmaker(session.bind, expire_on_commit=False)
-
-    async def test_session() -> AsyncIterator[AsyncSession]:
-        async with maker() as s:
-            yield s
-            await s.commit()
-
-    app = create_app()
-    app.dependency_overrides[get_session] = test_session
-    return app
-
-
-async def test_route_coverage(db: tuple[AsyncSession, QueryCounter]) -> None:
-    session, _ = db
-    app = _app_with_test_sessions(session)
+async def test_route_coverage(app: FastAPI) -> None:
     routes = served_routes(app)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
@@ -112,10 +95,9 @@ async def test_route_coverage(db: tuple[AsyncSession, QueryCounter]) -> None:
         await assert_route_coverage(SPEC, routes, anonymous)
 
 
-async def test_orders_owner_scoped(db: tuple[AsyncSession, QueryCounter]) -> None:
+async def test_orders_owner_scoped(db: tuple[AsyncSession, QueryCounter], app: FastAPI) -> None:
     session, _ = db
     await reset(session)
-    app = _app_with_test_sessions(session)
     keys = iter(range(1000))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
@@ -139,9 +121,7 @@ async def test_orders_owner_scoped(db: tuple[AsyncSession, QueryCounter]) -> Non
         await assert_owner_scoped("listOrders", create, in_list)
 
 
-async def test_role_coverage(db: tuple[AsyncSession, QueryCounter]) -> None:
-    session, _ = db
-    app = _app_with_test_sessions(session)
+async def test_role_coverage(app: FastAPI) -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
         async def authed(method: str, path: str, roles: list[str]) -> int:
@@ -151,23 +131,26 @@ async def test_role_coverage(db: tuple[AsyncSession, QueryCounter]) -> None:
         await assert_role_coverage(SPEC, served_routes(app), authed)
 
 
-async def test_support_orders_row_scoped(db: tuple[AsyncSession, QueryCounter]) -> None:
+async def test_support_orders_row_scoped(
+    db: tuple[AsyncSession, QueryCounter], app: FastAPI
+) -> None:
     session, _ = db
     await reset(session)
-    app = _app_with_test_sessions(session)
     keys = iter(range(1000))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
         async def create(region: str) -> str:
-            id_ = await OrderRepository(session).create(ALICE, f"region-key-{next(keys)}", "fp", 1)
+            order = await OrderRepository(session).create(
+                ALICE, f"region-key-{next(keys)}", "fp", 1
+            )
             await session.execute(
-                text("UPDATE orders SET region = :r WHERE id = :id"), {"r": region, "id": id_}
+                text("UPDATE orders SET region = :r WHERE id = :id"), {"r": region, "id": order.id}
             )
             await session.commit()
-            return str(id_)
+            return str(order.id)
 
         async def probe(scopes: list[str], id_: str) -> tuple[int, bool]:
-            headers = {"X-User-Id": "sam", "X-User-Roles": "support"}
+            headers = {"X-User-Id": "sam", "X-User-Roles": ROLE_SUPPORT}
             if scopes:
                 headers["X-User-Region"] = ",".join(scopes)
             resp = await client.get(f"/support/orders/{id_}", headers=headers)
@@ -176,27 +159,35 @@ async def test_support_orders_row_scoped(db: tuple[AsyncSession, QueryCounter]) 
         await assert_row_scoped("supportGetOrder", create, probe)
 
 
-async def test_record_payment_natural_key(db: tuple[AsyncSession, QueryCounter]) -> None:
+async def test_record_payment_natural_key(
+    db: tuple[AsyncSession, QueryCounter],
+    app: FastAPI,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
     session, _ = db
     await reset(session)
     order_id = (
-        await session.execute(text("INSERT INTO orders (status, owner_id) VALUES ('new', 'alice') RETURNING id"))
+        await session.execute(
+            text("INSERT INTO orders (status, owner_id) VALUES ('new', :owner) RETURNING id"),
+            {"owner": ALICE},
+        )
     ).scalar_one()
     await session.commit()
-    maker = async_sessionmaker(session.bind, expire_on_commit=False)
-    app = _app_with_test_sessions(session)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
         async def send(ref: str, variant: int) -> tuple[int, str]:
-            body = {"paymentRef": ref, "orderId": order_id, "amount": 100 + variant}
-            headers = {"X-User-Id": "psp", "X-User-Roles": "payment-processor"}
-            resp = await client.post("/payments", headers=headers, json=body)
-            return resp.status_code, str(resp.json().get("id", "")) if resp.status_code < 300 else ""
+            payload = {"paymentRef": ref, "orderId": order_id, "amount": 100 + variant}
+            headers = {"X-User-Id": "psp", "X-User-Roles": ROLE_PAYMENT_PROCESSOR}
+            resp = await client.post("/payments", headers=headers, json=payload)
+            if resp.status_code >= 300:
+                return resp.status_code, ""
+            return resp.status_code, str(resp.json().get("id", ""))
 
         async def stored(ref: str) -> int:
-            async with maker() as s:
-                return (
-                    await s.execute(text("SELECT count(*) FROM payments WHERE payment_ref = :r"), {"r": ref})
-                ).scalar_one()
+            async with sessions() as s:
+                result = await s.execute(
+                    text("SELECT count(*) FROM payments WHERE payment_ref = :r"), {"r": ref}
+                )
+                return int(result.scalar_one())
 
         await assert_natural_key_dedup("recordPayment", send, stored)

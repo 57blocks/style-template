@@ -1,4 +1,4 @@
-"""The only module that reads the environment (STY-007)."""
+"""The only module that reads the environment; everything else takes Settings."""
 
 import os
 from dataclasses import dataclass

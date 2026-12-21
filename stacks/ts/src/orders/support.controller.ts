@@ -1,4 +1,4 @@
-// Support endpoints: the support role, and only the agent's own region (BE-019, BE-020).
+// Support endpoints: the support role, and only the agent's own regions.
 import {
   Controller,
   Get,

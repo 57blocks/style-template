@@ -1,4 +1,4 @@
-// Authentication and roles (BE-017, BE-019): a global guard, so every route
+// Authentication and roles: a global guard, so every route
 // needs a caller unless it is marked @Public(), and the roles in @Roles(...).
 // X-User-Id and X-User-Roles stand in for a real auth scheme.
 import {
@@ -18,8 +18,8 @@ const ROLES = "required-roles";
 export const ROLE_ADMIN = "admin";
 export const ROLE_SUPPORT = "support";
 
-// The roles a controller or route requires (BE-019); the spec lists the same
-// roles in its x-roles. A signed-in caller without them gets 403.
+// The roles a controller or route requires; the spec lists the same roles in
+// its x-roles. A signed-in caller without them gets 403.
 export const Roles = (...roles: string[]): MethodDecorator & ClassDecorator =>
   SetMetadata(ROLES, roles);
 

@@ -9,5 +9,7 @@
   "V8__add_region_to_orders.sql": "ddf53abb7f4d4f3f38a2341704469bea75a7e7dae9e1d59e8e549934d6b327a8",
   "V9__create_region_tree.sql": "5eb963bcb494f07d1ebcd1be293780c4470b7488de8f84defe9a5990c5be2995",
   "V10__add_orders_region_fk.sql": "dcc91d40fe91e2df77dfff81522988ed35ce7e2df76ef905cec8ec5d556d6103",
-  "V11__validate_orders_region_fk.sql": "0caeb9729e9ffa6d33021711a0a8be25144f8aa25fd495cb599ffc0186a7454a"
+  "V11__validate_orders_region_fk.sql": "0caeb9729e9ffa6d33021711a0a8be25144f8aa25fd495cb599ffc0186a7454a",
+  "V12__create_payments.sql": "a2f8745945523f35af627844a0e7451a46992f7239cce172b2b2a0235b7b04c0",
+  "V13__drop_orders_idempotency_created_at_idx.sql": "ecac712530ce120a0cecbe899abf00754cb2158b60cb0a449034680d9b7cd178"
 }

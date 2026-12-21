@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 )
 
 // Item is a row of the order_items table.
@@ -20,10 +19,11 @@ type OrderWithItems struct {
 	Items []Item
 }
 
-// ListWithItems returns up to limit of owner's orders (BE-018) with ids above after, with their
-// items, in two statements whatever the page size: one for the orders, one for
-// all of their items (BE-008). Loading items per order would be one statement
-// per row (N+1). Keyset paging (id > after) costs the same on every page.
+// ListWithItems returns up to limit of owner's orders with ids above after,
+// with their items, in two statements whatever the page size: one for the
+// orders, one for all of their items. Loading items per order would be one
+// statement per row (N+1). Keyset paging (id > after) costs the same on every
+// page.
 func (r *OrderRepository) ListWithItems(ctx context.Context, owner string, limit int, after int64) ([]OrderWithItems, error) {
 	orders, err := r.listOrders(ctx, owner, limit, after)
 	if err != nil || len(orders) == 0 {
@@ -83,64 +83,38 @@ func (r *OrderRepository) attachItems(ctx context.Context, orders []OrderWithIte
 }
 
 // ErrIdempotencyConflict means the idempotency key was already used with a
-// different request (BE-012).
+// different request.
 var ErrIdempotencyConflict = errors.New("idempotency key reused with a different request")
 
-// Create inserts an order once per (scope, idempotency key) (BE-009, BE-011,
-// BE-013): the scope is the caller, so two callers may use the same key. A
-// repeat with the same fingerprint returns the order the first one created;
-// another fingerprint is ErrIdempotencyConflict (BE-012).
-func (r *OrderRepository) Create(ctx context.Context, scope, idempotencyKey, fingerprint string, customerID int64) (int64, error) {
-	var id int64
+// Create inserts an order once per (scope, idempotency key) and returns it:
+// the scope is the caller, so two callers may use the same key. A repeat with
+// the same fingerprint returns the order the first one created, as it is
+// stored now; another fingerprint is ErrIdempotencyConflict. The insert and
+// the conflict are one statement, so racing retries can't both insert.
+func (r *OrderRepository) Create(ctx context.Context, scope, idempotencyKey, fingerprint string, customerID int64) (Order, error) {
+	var o Order
 	err := r.db.QueryRowContext(ctx,
 		`INSERT INTO orders (status, customer_id, owner_id, idempotency_scope, idempotency_key, idempotency_fingerprint)
 		 VALUES ('new', $1, $2, $2, $3, $4)
-		 ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING RETURNING id`,
-		customerID, scope, idempotencyKey, fingerprint).Scan(&id)
+		 ON CONFLICT (idempotency_scope, idempotency_key) DO NOTHING RETURNING id, status`,
+		customerID, scope, idempotencyKey, fingerprint).Scan(&o.ID, &o.Status)
 	if err == nil {
-		return id, nil
+		return o, nil
 	}
 	if !isNoRows(err) {
-		return 0, fmt.Errorf("create order: %w", err)
+		return Order{}, fmt.Errorf("create order: %w", err)
 	}
 	var stored sql.NullString
 	err = r.db.QueryRowContext(ctx,
-		`SELECT id, idempotency_fingerprint FROM orders WHERE idempotency_scope = $1 AND idempotency_key = $2`,
-		scope, idempotencyKey).Scan(&id, &stored)
+		`SELECT id, status, idempotency_fingerprint FROM orders WHERE idempotency_scope = $1 AND idempotency_key = $2`,
+		scope, idempotencyKey).Scan(&o.ID, &o.Status, &stored)
 	if err != nil {
-		return 0, fmt.Errorf("find order by idempotency key: %w", err)
+		return Order{}, fmt.Errorf("find order by idempotency key: %w", err)
 	}
 	if stored.String != fingerprint {
-		return 0, ErrIdempotencyConflict
+		return Order{}, ErrIdempotencyConflict
 	}
-	return id, nil
-}
-
-// ExpireIdempotencyKeys releases the idempotency keys of orders created more
-// than ttl ago (BE-014), batch rows per statement so no statement holds many
-// row locks; it returns how many keys it released. The order itself is kept.
-func (r *OrderRepository) ExpireIdempotencyKeys(ctx context.Context, ttl time.Duration, batch int) (int64, error) {
-	var total int64
-	for {
-		res, err := r.db.ExecContext(ctx,
-			`UPDATE orders SET idempotency_scope = NULL, idempotency_key = NULL, idempotency_fingerprint = NULL
-			 WHERE id IN (
-			   SELECT id FROM orders
-			   WHERE idempotency_key IS NOT NULL AND created_at < now() - make_interval(secs => $1)
-			   ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED)`,
-			ttl.Seconds(), batch)
-		if err != nil {
-			return total, fmt.Errorf("expire idempotency keys: %w", err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return total, fmt.Errorf("expire idempotency keys: %w", err)
-		}
-		total += n
-		if n < int64(batch) {
-			return total, nil
-		}
-	}
+	return o, nil
 }
 
 // isNoRows reports that ON CONFLICT DO NOTHING inserted nothing.

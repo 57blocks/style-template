@@ -1,9 +1,10 @@
-// Package http is the transport layer: it depends on services only (BE-001).
+// Package http is the transport layer: it depends on services only.
 package http
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -29,12 +30,11 @@ type OrderUseCases interface {
 	List(ctx context.Context, caller string, p service.Page) (service.OrderPage, error)
 }
 
-// IdempotencyKeyHeader is the request header that makes a write retryable (BE-010).
+// IdempotencyKeyHeader is the request header that makes a write retryable.
 const IdempotencyKeyHeader = "Idempotency-Key"
 
 // CallerHeader stands in for the authenticated caller; a real service puts
-// its auth middleware here. Idempotency keys (BE-013) and orders (BE-018)
-// belong to it.
+// its auth middleware here. Idempotency keys and orders belong to it.
 const CallerHeader = "X-User-Id"
 
 // RolesHeader carries the caller's roles, comma-separated (stand-in, like CallerHeader).
@@ -46,7 +46,7 @@ const RegionHeader = "X-User-Region"
 // RoleAdmin may read any caller's orders.
 const RoleAdmin = "admin"
 
-// RoleSupport may read the orders of their own region (BE-020).
+// RoleSupport may read the orders of the regions they cover.
 const RoleSupport = "support"
 
 const (
@@ -55,10 +55,10 @@ const (
 	regionKey = "region"
 )
 
-// RequireCaller is the auth middleware (BE-017): every route registered
-// behind it refuses an anonymous request with 401 before any handler runs.
-// Routes are behind it by default (see Routes); a public route is the
-// exception, listed in the spec with security: [] and a reason.
+// RequireCaller is the auth middleware: every route registered behind it
+// refuses an anonymous request with 401 before any handler runs. Register
+// puts every route behind it; a public route is the exception, listed in the
+// spec with security: [] and a reason.
 func RequireCaller() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		caller := c.GetHeader(CallerHeader)
@@ -73,7 +73,7 @@ func RequireCaller() gin.HandlerFunc {
 	}
 }
 
-// RequireRole refuses an authenticated caller without role with 403 (BE-019).
+// RequireRole refuses an authenticated caller without role with 403.
 // It goes after RequireCaller; the spec lists the role in the route's x-roles.
 func RequireRole(role string) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -102,6 +102,9 @@ func splitList(v string) []string {
 // Caller is the authenticated caller RequireCaller stored on the request.
 func Caller(c *gin.Context) string { return c.GetString(callerKey) }
 
+// invalidOrderPage is listOrders' fixed answer to a page out of bounds.
+var invalidOrderPage = fmt.Sprintf("limit must be between 1 and %d, after must be >= 0", service.MaxPageSize)
+
 // OrderHandler serves /orders.
 type OrderHandler struct {
 	orders OrderUseCases
@@ -114,7 +117,7 @@ func NewOrderHandler(orders OrderUseCases, log *slog.Logger) *OrderHandler {
 }
 
 // Get handles GET /orders/:id. Errors are logged in full and answered with a
-// fixed public message (BE-005).
+// fixed public message.
 func (h *OrderHandler) Get(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -136,8 +139,8 @@ func (h *OrderHandler) Get(c *gin.Context) {
 
 // Create handles POST /orders. The Idempotency-Key header is required and is
 // passed through to the repository, so a retried request returns the order
-// the first one created (BE-010); the same key with another body is 422
-// (BE-012). Keys belong to the caller (BE-013).
+// the first one created; the same key with another body is 422. Keys belong
+// to the caller.
 func (h *OrderHandler) Create(c *gin.Context) {
 	caller := Caller(c)
 	key := c.GetHeader(IdempotencyKeyHeader)
@@ -163,7 +166,7 @@ func (h *OrderHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, dto)
 }
 
-// List handles GET /orders?limit=&after= (BE-016): limit defaults to
+// List handles GET /orders?limit=&after=: limit defaults to
 // service.DefaultPageSize and may not exceed service.MaxPageSize; after is the
 // previous page's nextAfter.
 func (h *OrderHandler) List(c *gin.Context) {
@@ -183,7 +186,7 @@ func (h *OrderHandler) List(c *gin.Context) {
 	}
 	result, err := h.orders.List(c.Request.Context(), Caller(c), page)
 	if errors.Is(err, service.ErrInvalidPage) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 100, after must be >= 0"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": invalidOrderPage})
 		return
 	}
 	if err != nil {

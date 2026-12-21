@@ -1,10 +1,10 @@
-"""Reads and writes the regions tree (BE-020..024)."""
+"""Reads and writes the regions tree."""
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# The advisory lock every write to the regions tree takes first (BE-024).
+# The advisory lock every write to the regions tree takes first.
 REGION_TREE_LOCK = 4815162343
 
 
@@ -12,27 +12,32 @@ class RegionInUseError(Exception):
     """An order still references the region (orders_region_fkey)."""
 
 
-SUBTREE_SQL = (
+# Every region in scope for :regions: each of them and, through the regions table,
+# everything below them. Never upwards: a sub-region doesn't see its parent's rows.
+# Unknown codes and an empty list give an empty scope.
+REGION_SCOPE_SQL = (
     "WITH RECURSIVE scope(code) AS ("
-    " SELECT code FROM regions WHERE code = ANY(CAST(:codes AS text[]))"
+    " SELECT code FROM regions WHERE code = ANY(CAST(:regions AS text[]))"
     " UNION SELECT r.code FROM regions r JOIN scope s ON r.parent = s.code"
-    ") SELECT code FROM scope"
+    ")"
 )
 
+SUBTREE_SQL = REGION_SCOPE_SQL + " SELECT code FROM scope"
 
-# Walks the subtree from the covered regions counting levels, and stops :depth levels
-# down (-1: no limit); a region reached from two covered regions is listed once. The
-# sort picks one of four fixed orders and the keyset condition that matches it: the
-# statement is the same text for every request, so no part of the request becomes
-# SQL (BE-002). parent is '' for a top-level region, so it sorts like any value. The
+
+# Walks the subtree from :regions counting levels, and stops :depth levels
+# down (NULL: no limit); a region reached from two of them is listed once.
+# The sort picks one of four fixed orders and the keyset condition that matches it:
+# the statement is the same text for every request, so no part of the request
+# becomes SQL. parent is '' for a top-level region, so it sorts like any value. The
 # search uses strpos, a plain substring test: unlike LIKE, a % or _ in the keyword
-# is just a character, never a wildcard (BE-025).
+# is just a character, never a wildcard.
 LIST_SUBTREE_SQL = (
     "WITH RECURSIVE scope(code, parent, depth) AS ("
-    " SELECT code, parent, 0 FROM regions WHERE code = ANY(CAST(:codes AS text[]))"
+    " SELECT code, parent, 0 FROM regions WHERE code = ANY(CAST(:regions AS text[]))"
     " UNION ALL SELECT r.code, r.parent, s.depth + 1"
     " FROM regions r JOIN scope s ON r.parent = s.code"
-    " WHERE CAST(:depth AS int) < 0 OR s.depth < CAST(:depth AS int)"
+    " WHERE CAST(:depth AS int) IS NULL OR s.depth < CAST(:depth AS int)"
     ") SELECT code, parent FROM ("
     " SELECT DISTINCT code, coalesce(parent, '') AS parent FROM scope"
     " WHERE (CAST(:parent AS text) = '' OR parent = CAST(:parent AS text))"
@@ -59,7 +64,7 @@ class RegionRepository:
         self._session = session
 
     async def lock_tree(self) -> None:
-        """Take the tree lock for the rest of this session's transaction (BE-024):
+        """Take the tree lock for the rest of this session's transaction:
         the checks made after it (in scope? a cycle? in use?) and the write that
         follows see a tree nobody else is changing. Two admins moving a and b under
         each other at once would otherwise both pass the cycle check. Tree writes
@@ -68,14 +73,14 @@ class RegionRepository:
             text("SELECT pg_advisory_xact_lock(:id)"), {"id": REGION_TREE_LOCK}
         )
 
-    async def subtree(self, codes: list[str]) -> set[str]:
-        """codes and every region below them; unknown codes and [] give an empty set."""
-        rows = await self._session.execute(text(SUBTREE_SQL), {"codes": codes})
+    async def subtree(self, regions: list[str]) -> set[str]:
+        """regions and every region below them; unknown codes and [] give an empty set."""
+        rows = await self._session.execute(text(SUBTREE_SQL), {"regions": regions})
         return {r.code for r in rows}
 
     async def list_subtree(
         self,
-        covered: list[str],
+        regions: list[str],
         after: str,
         limit: int,
         parent: str = "",
@@ -84,21 +89,21 @@ class RegionRepository:
         after_parent: str = "",
         search: str = "",
     ) -> list[tuple[str, str | None]]:
-        """Up to limit (code, parent) of the subtree of covered in sort order, after the
-        row (after_parent, after) or from the start when after is '', in one statement
-        (BE-008): keyset paging in the sort's direction (BE-016),
-        only regions in the caller's subtree (BE-020). With parent, only its direct
-        sub-regions within that subtree; with depth, only regions at most that many
-        levels below a covered region: the filters narrow the scope, never widen it.
+        """Up to limit (code, parent) of the subtree of regions in sort order, after the
+        row (after_parent, after) or from the start when after is '', in one statement:
+        keyset paging in the sort's direction, only regions in the caller's subtree.
+        With parent, only its direct sub-regions within that subtree; with depth (None:
+        any depth), only regions at most that many levels below one of regions; with
+        search, only codes containing it. The filters narrow the scope, never widen it.
         The subtree is walked on every page; a regions tree is small enough for that."""
         rows = await self._session.execute(
             text(LIST_SUBTREE_SQL),
             {
-                "codes": covered,
+                "regions": regions,
                 "after": after,
                 "limit": limit,
                 "parent": parent,
-                "depth": -1 if depth is None else depth,
+                "depth": depth,
                 "sort": sort,
                 "after_parent": after_parent,
                 "search": search,

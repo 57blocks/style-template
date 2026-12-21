@@ -306,7 +306,6 @@ async function planNew() {
       apis: tp.apis.map((a) => ({ spec: a.spec, tests: { [stack]: a.tests[stack] } })),
       migrations: tp.migrations,
       jobs: tp.jobs,
-      jobsCode: tp.jobsCode.filter((d) => d.startsWith(`stacks/${stack}/`)),
     },
     { gates: { check: "make check", "test-db": "make test-db" }, protectedPaths: [`${DIR}/**`, "Makefile", ".claude/settings.json", SKILL_PATH, ...stackProtected] },
   );
@@ -378,7 +377,7 @@ function planExisting() {
       notes.push(`No file matches the handler globs of BE-001 and BE-005 (${rule.files.join(", ")}), so they check nothing here: list your handler files in layers.handlers in ${DIR}/project.json.`);
   }
   planStyleDir(
-    { kind: "existing", stacks: found.stacks, sources: found.sources, testReports: testReportsFor(found).paths, apis: found.apis, migrations: found.migrations, jobs: null, jobsCode: [] },
+    { kind: "existing", stacks: found.stacks, sources: found.sources, testReports: testReportsFor(found).paths, apis: found.apis, migrations: found.migrations, jobs: null },
     { gates: { check: `${STYLE_BIN} check` }, protectedPaths: [`${DIR}/**`, ".claude/settings.json", SKILL_PATH] },
   );
   planAgents();
@@ -721,13 +720,14 @@ function planUpgrade() {
   const proj = JSON.parse(readFileSync(inTarget(projRel), "utf8"));
   if (proj.template) fail("init --upgrade: that is the template itself.");
   proj.kind ??= existsSync(inTarget("style.mk")) ? "existing" : "skeleton";
-  // An older project.json names one spec and its tests: they become `apis`.
-  const oldApis = "spec" in proj || "tests" in proj;
-  if (oldApis) {
-    proj.apis = apisFromOld(proj);
-    delete proj.spec;
-    delete proj.tests;
-  }
+  // Older project.json files carry spec and tests, which become apis, and
+  // jobsCode, which no check reads: drop it.
+  const hasOldApis = "spec" in proj || "tests" in proj;
+  const hasOldFields = hasOldApis || "jobsCode" in proj;
+  if (hasOldApis) proj.apis = apisFromOld(proj);
+  delete proj.spec;
+  delete proj.tests;
+  delete proj.jobsCode;
   const existing = proj.kind === "existing";
 
   if (legacy) {
@@ -766,7 +766,7 @@ function planUpgrade() {
   // baseline if the project locks its migrations already.
   const cur = [proj.migrations ?? []].flat();
   const added = existing ? [detect(target).migrations ?? []].flat().filter((d) => !cur.includes(d)) : [];
-  if (added.length > 0 || legacy || oldApis) {
+  if (added.length > 0 || legacy || hasOldFields) {
     const all = [...cur, ...added];
     proj.migrations = all.length === 0 ? null : all.length === 1 ? all[0] : all;
     const i = writes.findIndex((w) => w.rel === `${DIR}/project.json`);

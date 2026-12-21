@@ -30,8 +30,8 @@ func NewPaymentHandler(payments PaymentUseCases, log *slog.Logger) *PaymentHandl
 	return &PaymentHandler{payments: payments, log: log}
 }
 
-// Record handles POST /payments: 201 recorded, 200 the same report again
-// (BE-023), 404 no such order, 409 the ref recorded with another order or amount.
+// Record handles POST /payments: 201 recorded, 200 the same report again,
+// 404 no such order, 409 the ref recorded with another order or amount.
 func (h *PaymentHandler) Record(c *gin.Context) {
 	var req service.RecordPayment
 	if err := c.ShouldBindJSON(&req); err != nil {

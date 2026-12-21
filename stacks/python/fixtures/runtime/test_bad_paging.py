@@ -34,7 +34,9 @@ async def _run(db: tuple[AsyncSession, QueryCounter], default_limit: int, check_
             data = resp.json() if resp.status_code == 200 else {}
             return resp.status_code, [o["id"] for o in data.get("items", [])], data.get("nextAfter")
 
-        await assert_page_bounds("listOrders", 100, 20, lambda n: seed_orders(session, n), get)
+        await assert_page_bounds(
+            "listOrders", 100, 20, lambda n: seed_orders(session, n), get
+        )
 
 
 async def test_bad_paging_no_maximum(db: tuple[AsyncSession, QueryCounter]) -> None:

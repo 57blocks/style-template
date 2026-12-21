@@ -3,36 +3,38 @@ import { createHash } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
 
+import { InvalidPageError, validLimit } from "../platform/paging.js";
 import {
   IdempotencyConflictError,
+  type OrderRow,
   OrdersRepository,
   type OrderWithItems,
 } from "./orders.repository.js";
 
 export class OrderNotFoundError extends Error {}
 
-// The idempotency key was already used with a different request (BE-012).
+// The idempotency key was already used with a different request.
 export class IdempotencyKeyReusedError extends Error {}
 
-// Page sizes of listOrders: limit's default and maximum in contracts/api/openapi.yaml (BE-016).
-export const DEFAULT_PAGE_SIZE = 20;
-export const MAX_PAGE_SIZE = 100;
+export interface OrderDto {
+  id: number;
+  status: string;
+}
 
-// limit outside 1..MAX_PAGE_SIZE or a negative cursor.
-export class InvalidPageError extends Error {}
+export interface OrderItemDto {
+  sku: string;
+  quantity: number;
+}
+
+export interface OrderWithItemsDto extends OrderDto {
+  items: OrderItemDto[];
+}
 
 export interface OrderPage {
-  items: OrderWithItems[];
+  items: OrderWithItemsDto[];
   // The cursor of the next page; null on the last one.
   nextAfter: number | null;
 }
-
-// How long an Idempotency-Key is honoured: createOrder's x-idempotency-ttl in
-// contracts/api/openapi.yaml (BE-014).
-export const IDEMPOTENCY_TTL_SECONDS = 86_400; // 24 hours
-
-// Keys the cleanup job deletes per statement, so one run never holds a long lock.
-export const EXPIRE_BATCH_SIZE = 1000;
 
 export interface CreateOrder {
   customerId: number;
@@ -45,39 +47,50 @@ export function fingerprint(req: CreateOrder): string {
     .digest("hex");
 }
 
-export interface OrderDto {
-  id: number;
-  status: string;
+function toDto(row: OrderRow): OrderDto {
+  return { id: row.id, status: row.status };
+}
+
+function toWithItemsDto(row: OrderWithItems): OrderWithItemsDto {
+  return {
+    ...toDto(row),
+    items: row.items.map((item) => ({
+      sku: item.sku,
+      quantity: item.quantity,
+    })),
+  };
 }
 
 @Injectable()
 export class OrdersService {
   constructor(private readonly orders: OrdersRepository) {}
 
-  // One of caller's orders (BE-018); another caller's is OrderNotFoundError,
-  // the same as a missing one, so ids can't be probed.
+  // One of caller's orders; another caller's is OrderNotFoundError, the same
+  // as a missing one, so ids can't be probed.
   async get(caller: string, id: number): Promise<OrderDto> {
     const row = await this.orders.findById(caller, id);
     if (row === undefined) {
       throw new OrderNotFoundError(`order ${String(id)}`);
     }
-    return { id: row.id, status: row.status };
+    return toDto(row);
   }
 
-  // Create an order once per caller and idempotency key (BE-009 to BE-013).
+  // Creates an order once per caller and idempotency key; a repeat returns
+  // the stored order as it is now.
   async create(
     caller: string,
     idempotencyKey: string,
     req: CreateOrder,
   ): Promise<OrderDto> {
     try {
-      const id = await this.orders.create(
-        caller,
-        idempotencyKey,
-        fingerprint(req),
-        req.customerId,
+      return toDto(
+        await this.orders.create(
+          caller,
+          idempotencyKey,
+          fingerprint(req),
+          req.customerId,
+        ),
       );
-      return { id, status: "new" };
     } catch (err) {
       if (err instanceof IdempotencyConflictError) {
         throw new IdempotencyKeyReusedError(idempotencyKey);
@@ -86,46 +99,32 @@ export class OrdersService {
     }
   }
 
-  // The cleanup job (BE-014): run it on a schedule shorter than the TTL.
-  async expireIdempotencyKeys(): Promise<number> {
-    return this.orders.expireIdempotencyKeys(
-      IDEMPOTENCY_TTL_SECONDS,
-      EXPIRE_BATCH_SIZE,
-    );
-  }
-
-  // One page of orders (BE-016). The bounds are checked here, not only in the
+  // One page of orders. The bounds are checked here, not only in the
   // controller, so no caller can ask the repository for the whole table.
   async list(caller: string, limit: number, after: number): Promise<OrderPage> {
-    if (
-      !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > MAX_PAGE_SIZE ||
-      !Number.isInteger(after) ||
-      after < 0
-    ) {
+    if (!validLimit(limit) || !Number.isSafeInteger(after) || after < 0) {
       throw new InvalidPageError();
     }
-    const items = await this.orders.listWithItems(caller, limit, after);
-    const last = items.at(-1);
+    const rows = await this.orders.listWithItems(caller, limit, after);
+    const last = rows.at(-1);
     return {
-      items,
-      nextAfter: items.length === limit && last !== undefined ? last.id : null,
+      items: rows.map(toWithItemsDto),
+      nextAfter: rows.length === limit && last !== undefined ? last.id : null,
     };
   }
 
   // Any caller's order, for support staff. Not owner-scoped, so its route
-  // requires the admin role (BE-019).
+  // requires the admin role.
   async getAny(id: number): Promise<OrderDto> {
     const row = await this.orders.findAnyById(id);
     if (row === undefined) {
       throw new OrderNotFoundError(`order ${String(id)}`);
     }
-    return { id: row.id, status: row.status };
+    return toDto(row);
   }
 
-  // An order of a region the agent covers, or of a sub-region of one (BE-020).
-  // A caller without regions sees nothing; out of scope is OrderNotFoundError,
+  // An order of a region the agent covers, or of a sub-region of one. A
+  // caller without regions sees nothing; out of scope is OrderNotFoundError,
   // like a missing one.
   async getInRegion(regions: string[], id: number): Promise<OrderDto> {
     const row =
@@ -135,6 +134,6 @@ export class OrdersService {
     if (row === undefined) {
       throw new OrderNotFoundError(`order ${String(id)}`);
     }
-    return { id: row.id, status: row.status };
+    return toDto(row);
   }
 }

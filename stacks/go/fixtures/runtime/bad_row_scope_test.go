@@ -47,9 +47,9 @@ func runRowScope(t *testing.T, find finder) {
 	ordertest.AssertRowScoped(t, "supportGetOrder",
 		func(region string) string {
 			n++
-			id, _ := repo.Create(context.Background(), ordertest.Alice, fmt.Sprintf("region-key-%d", n), "fp", 1)
-			_, _ = db.ExecContext(context.Background(), `UPDATE orders SET region = $1 WHERE id = $2`, region, id)
-			return strconv.FormatInt(id, 10)
+			o, _ := repo.Create(context.Background(), ordertest.Alice, fmt.Sprintf("region-key-%d", n), "fp", 1)
+			_, _ = db.ExecContext(context.Background(), `UPDATE orders SET region = $1 WHERE id = $2`, region, o.ID)
+			return strconv.FormatInt(o.ID, 10)
 		},
 		func(scopes []string, id string) (int, bool) {
 			rec := httptest.NewRecorder()
@@ -65,7 +65,7 @@ func runRowScope(t *testing.T, find finder) {
 }
 
 func inScope(ctx context.Context, db *sql.DB, regions []string, id int64) (int64, bool) {
-	return queryID(ctx, db, repository.RegionScopeSQL+` SELECT id FROM orders WHERE id = $1 AND region IN (SELECT code FROM scope)`, id, regions)
+	return queryID(ctx, db, repository.RegionScopeSQL+` SELECT id FROM orders WHERE id = $2 AND region IN (SELECT code FROM scope)`, regions, id)
 }
 
 func anyOrder(ctx context.Context, db *sql.DB, _ []string, id int64) (int64, bool) {

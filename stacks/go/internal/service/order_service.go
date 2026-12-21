@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"time"
 
 	"example.com/styletemplate/internal/repository"
 )
@@ -15,13 +14,16 @@ import (
 // ErrNotFound is returned when an order does not exist.
 var ErrNotFound = errors.New("order not found")
 
-// Page sizes of listOrders: limit's default and maximum in contracts/api/openapi.yaml (BE-016).
+// Page sizes of every list (listOrders, listRegions): limit's default and
+// maximum in contracts/api/openapi.yaml.
 const (
 	DefaultPageSize = 20
 	MaxPageSize     = 100
 )
 
-// ErrInvalidPage is returned for a limit outside 1..MaxPageSize or a negative cursor.
+// ErrInvalidPage is returned when a list parameter is out of bounds: a limit
+// outside 1..MaxPageSize, a bad depth, an empty or too long q, an unknown
+// sort, or a cursor that is negative, malformed or from another sort.
 var ErrInvalidPage = errors.New("invalid page")
 
 // Page selects one page of a list: at most Limit rows with ids above After.
@@ -51,7 +53,7 @@ type OrderPage struct {
 }
 
 // ErrIdempotencyConflict is returned when an idempotency key is reused with a
-// different request (BE-012).
+// different request.
 var ErrIdempotencyConflict = errors.New("idempotency key reused with a different request")
 
 // CreateOrder is the createOrder request body.
@@ -60,7 +62,7 @@ type CreateOrder struct {
 }
 
 // Fingerprint identifies the request: equal requests have equal
-// fingerprints, whatever their JSON formatting (BE-012).
+// fingerprints, whatever their JSON formatting.
 func (c CreateOrder) Fingerprint() string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "customer_id=%d", c.CustomerID))
 	return hex.EncodeToString(sum[:])
@@ -76,8 +78,7 @@ type OrderFinder interface {
 // OrderStore is the repository the service needs.
 type OrderStore interface {
 	OrderFinder
-	Create(ctx context.Context, scope, idempotencyKey, fingerprint string, customerID int64) (int64, error)
-	ExpireIdempotencyKeys(ctx context.Context, ttl time.Duration, batch int) (int64, error)
+	Create(ctx context.Context, scope, idempotencyKey, fingerprint string, customerID int64) (repository.Order, error)
 	ListWithItems(ctx context.Context, owner string, limit int, after int64) ([]repository.OrderWithItems, error)
 }
 
@@ -97,7 +98,7 @@ func NewOrderService(orders OrderStore) *OrderService {
 	return &OrderService{orders: orders}
 }
 
-// Get returns one of caller's orders as a DTO (BE-018). Another caller's
+// Get returns one of caller's orders as a DTO. Another caller's
 // order is ErrNotFound, the same as a missing one, so ids can't be probed.
 func (s *OrderService) Get(ctx context.Context, caller string, id int64) (OrderDTO, error) {
 	o, err := s.orders.FindByID(ctx, caller, id)
@@ -110,37 +111,20 @@ func (s *OrderService) Get(ctx context.Context, caller string, id int64) (OrderD
 	return OrderDTO{ID: o.ID, Status: o.Status}, nil
 }
 
-// IdempotencyTTL is how long an Idempotency-Key is honoured: the
-// x-idempotency-ttl of createOrder in contracts/api/openapi.yaml (BE-014).
-const IdempotencyTTL = 24 * time.Hour
-
-// ExpireBatchSize is how many keys the cleanup job deletes per statement, so
-// one run never holds a long lock.
-const ExpireBatchSize = 1000
-
-// Create creates an order once per caller and idempotency key (BE-009 to BE-013).
+// Create creates an order once per caller and idempotency key. A retry gets
+// the order the first request created, with its status as stored now.
 func (s *OrderService) Create(ctx context.Context, caller, idempotencyKey string, req CreateOrder) (OrderDTO, error) {
-	id, err := s.orders.Create(ctx, caller, idempotencyKey, req.Fingerprint(), req.CustomerID)
+	o, err := s.orders.Create(ctx, caller, idempotencyKey, req.Fingerprint(), req.CustomerID)
 	if errors.Is(err, repository.ErrIdempotencyConflict) {
 		return OrderDTO{}, ErrIdempotencyConflict
 	}
 	if err != nil {
 		return OrderDTO{}, fmt.Errorf("create order: %w", err)
 	}
-	return OrderDTO{ID: id, Status: "new"}, nil
+	return OrderDTO{ID: o.ID, Status: o.Status}, nil
 }
 
-// ExpireIdempotencyKeys is the cleanup job (BE-014): run it on a schedule
-// shorter than IdempotencyTTL, e.g. hourly.
-func (s *OrderService) ExpireIdempotencyKeys(ctx context.Context) (int64, error) {
-	n, err := s.orders.ExpireIdempotencyKeys(ctx, IdempotencyTTL, ExpireBatchSize)
-	if err != nil {
-		return n, fmt.Errorf("expire idempotency keys: %w", err)
-	}
-	return n, nil
-}
-
-// List returns one page of caller's orders (BE-016, BE-018). The bounds are checked here, not
+// List returns one page of caller's orders. The bounds are checked here, not
 // only in the handler, so no caller can ask the repository for the whole table.
 func (s *OrderService) List(ctx context.Context, caller string, p Page) (OrderPage, error) {
 	if p.Limit < 1 || p.Limit > MaxPageSize || p.After < 0 {
@@ -165,8 +149,8 @@ func (s *OrderService) List(ctx context.Context, caller string, p Page) (OrderPa
 	return page, nil
 }
 
-// GetAny returns any caller's order, for support staff. It is not
-// owner-scoped, so its route requires the admin role (BE-019).
+// GetAny returns any caller's order, for admins. It is not owner-scoped, so
+// its route requires the admin role.
 func (s *OrderService) GetAny(ctx context.Context, id int64) (OrderDTO, error) {
 	o, err := s.orders.FindAnyByID(ctx, id)
 	if errors.Is(err, repository.ErrOrderNotFound) {
@@ -179,7 +163,7 @@ func (s *OrderService) GetAny(ctx context.Context, id int64) (OrderDTO, error) {
 }
 
 // GetInRegion returns an order of a region the support agent covers, or of
-// a sub-region of one (BE-020). A caller without regions sees nothing, and an
+// a sub-region of one. A caller without regions sees nothing, and an
 // order out of scope is ErrNotFound, the same as a missing one.
 func (s *OrderService) GetInRegion(ctx context.Context, regions []string, id int64) (OrderDTO, error) {
 	if len(regions) == 0 {

@@ -9,10 +9,12 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+import { PROJECT } from "./lib/context.mjs";
+import { loadProject } from "./lib/project.mjs";
+
+const ROOT = PROJECT.root;
 const args = process.argv.slice(2);
 const stack = args[0];
 const opt = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
@@ -23,7 +25,8 @@ if (!stack || !image) {
   process.exit(2);
 }
 
-const { jobs } = parse(readFileSync(path.join(ROOT, "contracts/deploy/jobs.yaml"), "utf8"));
+// Every jobs file project.json lists (one per service in a project of several).
+const jobs = loadProject().jobs.flatMap((f) => parse(readFileSync(path.join(ROOT, f), "utf8")).jobs ?? []);
 const docs = jobs.map((job) => {
   const entry = job.entrypoints[stack];
   if (!entry) throw new Error(`${job.name} has no ${stack} entrypoint`);

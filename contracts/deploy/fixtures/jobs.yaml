@@ -1,15 +1,18 @@
 # Broken job declarations, on purpose. A `# expect: XXX` comment applies to the next line.
 jobs:
-  - name: expire-idempotency-keys
-    enforces: createOrder
-    # expect: BE-015
-    schedule: "0 3 * * *"
-    lockId: 4815162342
-    entrypoints:
-      go: { file: stacks/go/cmd/expire-idempotency-keys/main.go, run: "go run ./cmd/expire-idempotency-keys", dir: stacks/go }
   # expect: BE-015
-  - name: no-lock-job
-    enforces: createOrder
-    schedule: "*/5 * * * *"
+  - name: no-lock-no-schedule
     entrypoints:
+      go: { file: stacks/go/internal/platform/singleflight/singleflight.go, run: "go run ./cmd/x", dir: stacks/go }
+  - name: missing-entrypoint
+    schedule: "17 * * * *"
+    lockId: 7300201
+    entrypoints:
+      # expect: BE-015
       go: { file: stacks/go/cmd/does-not-exist/main.go, run: "go run ./cmd/does-not-exist", dir: stacks/go }
+  - name: shared-lock
+    schedule: "47 * * * *"
+    # expect: BE-015
+    lockId: 7300201
+    entrypoints:
+      go: { file: stacks/go/internal/platform/singleflight/singleflight.go, run: "go run ./cmd/x", dir: stacks/go }

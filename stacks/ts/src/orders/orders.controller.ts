@@ -1,4 +1,4 @@
-// Transport layer: depends on services only (BE-001).
+// Transport layer: depends on services only.
 import {
   BadRequestException,
   Body,
@@ -16,10 +16,14 @@ import {
 
 import { Caller } from "../auth/caller.guard.js";
 import {
-  type CreateOrder,
   DEFAULT_PAGE_SIZE,
-  IdempotencyKeyReusedError,
+  intParam,
   InvalidPageError,
+  MAX_PAGE_SIZE,
+} from "../platform/paging.js";
+import {
+  type CreateOrder,
+  IdempotencyKeyReusedError,
   type OrderDto,
   OrderNotFoundError,
   type OrderPage,
@@ -32,7 +36,7 @@ export class OrdersController {
 
   constructor(private readonly orders: OrdersService) {}
 
-  // Errors are logged in full and answered with a fixed public message (BE-005).
+  // Errors are logged in full and answered with a fixed public message.
   @Get(":id")
   async get(
     @Caller() caller: string,
@@ -50,8 +54,8 @@ export class OrdersController {
   }
 
   // The Idempotency-Key header is required and passed through to the
-  // repository, so a retried request returns the first order (BE-010); the
-  // same key with another body is 422 (BE-012).
+  // repository, so a retried request returns the first order; the same key
+  // with another body is 422.
   @Post()
   async create(
     @Headers("idempotency-key") idempotencyKey: string | undefined,
@@ -74,8 +78,8 @@ export class OrdersController {
     }
   }
 
-  // GET /orders?limit=&after= (BE-016): limit defaults to DEFAULT_PAGE_SIZE and
-  // may not exceed MAX_PAGE_SIZE; after is the previous page's nextAfter.
+  // GET /orders?limit=&after=: limit defaults to DEFAULT_PAGE_SIZE and may not
+  // exceed MAX_PAGE_SIZE; after is the previous page's nextAfter.
   @Get()
   async list(
     @Caller() caller: string,
@@ -91,18 +95,12 @@ export class OrdersController {
     } catch (err) {
       if (err instanceof InvalidPageError) {
         throw new BadRequestException(
-          "limit must be between 1 and 100, after must be >= 0",
+          `limit must be between 1 and ${String(MAX_PAGE_SIZE)}, after must be >= 0`,
         );
       }
       throw err;
     }
   }
-}
-
-// A query parameter as an integer: undefined when absent, NaN when not an integer.
-function intParam(v: string | undefined): number | undefined {
-  if (v === undefined) return undefined;
-  return /^-?\d+$/.test(v) ? Number(v) : Number.NaN;
 }
 
 function parseCreateOrder(body: unknown): CreateOrder {

@@ -68,7 +68,7 @@ test("bad getOrder (ignores the owner)", async () => {
   try {
     await assertOwnerScoped(
       "getOrder",
-      async (caller) => String(await repo.create(caller, `owner-key-${caller}`, "fp", 1)),
+      async (caller) => String((await repo.create(caller, `owner-key-${caller}`, "fp", 1)).id),
       async (caller, id) => {
         const res = await fetch(`${url}/orders/${id}`, { headers: { "X-User-Id": caller }, signal: AbortSignal.timeout(5000) });
         const out = (res.ok ? await res.json() : {}) as { id?: number };

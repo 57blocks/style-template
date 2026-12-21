@@ -1,6 +1,5 @@
 package com.example.user;
 
-import com.example.config.AppConfig;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.logging.Logger;
@@ -15,11 +14,9 @@ public final class UserService {
     }
 
     private final UserStore store;
-    private final AppConfig config;
 
-    public UserService(UserStore store, AppConfig config) {
+    public UserService(UserStore store) {
         this.store = store;
-        this.config = config;
     }
 
     // TODO(USR-42): validate name length against the product spec.
@@ -29,6 +26,6 @@ public final class UserService {
         } catch (IOException e) {
             throw new UncheckedIOException("save user " + name, e);
         }
-        LOG.info(() -> "user created: " + name + " db=" + config.databaseUrl());
+        LOG.info(() -> "user created: " + name);
     }
 }

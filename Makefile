@@ -30,9 +30,9 @@ fmt: $(addprefix fmt-,$(STACKS))
 fmt-go:
 	cd stacks/go && $(GOLANGCI_LINT) fmt ./internal/...
 fmt-python:
-	cd stacks/python && $(RUFF) format app && $(RUFF) check --fix app
+	cd stacks/python && $(RUFF) format app tests && $(RUFF) check --fix app tests
 fmt-ts:
-	cd stacks/ts && npx prettier --write src && npx eslint --fix src
+	cd stacks/ts && npx prettier --write src test && npx eslint --fix src test
 fmt-jvm:
 	$(GRADLE) spotlessApply
 
@@ -41,9 +41,9 @@ check: $(addprefix check-,$(STACKS)) check-sg check-db check-api check-jobs
 check-go:
 	cd stacks/go && $(GOLANGCI_LINT) run ./internal/...
 check-python:
-	cd stacks/python && $(RUFF) format --check app && $(RUFF) check app && uvx --from import-linter==$(IMPORT_LINTER_VERSION) lint-imports --contract BE-001
+	cd stacks/python && $(RUFF) format --check app tests && $(RUFF) check app tests && uvx --from import-linter==$(IMPORT_LINTER_VERSION) lint-imports --contract BE-001
 check-ts:
-	cd stacks/ts && npm run -s generate >/dev/null && npx prettier --check src && npx tsc --noEmit -p . && npx eslint src
+	cd stacks/ts && npm run -s generate >/dev/null && npx prettier --check src test && npx tsc --noEmit -p . && npx tsc --noEmit -p tsconfig.test.json && npx eslint src test
 check-jvm:
 	$(GRADLE) styleCheck
 check-sg:
@@ -61,6 +61,7 @@ check-jobs:
 # then BE-026 compares them with rules/tests.lock: a recorded test that is gone
 # or skipped fails test-db. GO_TEST_TEXT shows a Go JSON report as plain text.
 DB_URL       = postgres://postgres:postgres@localhost:55432/postgres
+JDBC_URL     = jdbc:postgresql://styletemplate-pg:5432/postgres?user=postgres&password=postgres
 REPORTS      = $(CURDIR)/.gates/reports
 GO_TEST_TEXT = node $(CURDIR)/tooling/scripts/go-test-text.mjs
 db-up:
@@ -76,7 +77,7 @@ test-db-python:
 test-db-ts:
 	mkdir -p $(REPORTS) && cd stacks/ts && npm run -s generate >/dev/null && npx tsc -p tsconfig.test.json && STYLE_TEST_DATABASE_URL=$(DB_URL) node --test --test-concurrency=1 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$(REPORTS)/ts.xml dist-test/test/*.test.js
 test-db-jvm:
-	docker run --rm --network styletemplate-net -e STYLE_TEST_JDBC_URL=jdbc:postgresql://styletemplate-pg:5432/postgres -v "$(CURDIR):/w" -v styletemplate-gradle:/home/gradle/.gradle -w /w/stacks/jvm $(GRADLE_IMAGE) gradle --no-daemon -q test
+	docker run --rm --network styletemplate-net -e "STYLE_TEST_JDBC_URL=$(JDBC_URL)" -v "$(CURDIR):/w" -v styletemplate-gradle:/home/gradle/.gradle -w /w/stacks/jvm $(GRADLE_IMAGE) gradle --no-daemon -q test
 
 # Regenerate rules/ENFORCEMENT.md and ENFORCEMENT.zh-CN.md (how each rule is enforced, with its proofs)
 # after changing rules.json, a lint config, a fixture or a contract helper.

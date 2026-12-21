@@ -1,4 +1,4 @@
-// The query counters behind assertQueryBudget (BE-008), for each way a Node
+// The query counters behind assertQueryBudget, for each way a Node
 // project talks to Postgres: pg (countingPool), Kysely on that pool or on its
 // own (kyselyQueryCounter), and Prisma (prismaQueryCounter). For each, an N+1
 // listing (one query per order for its items) must fail the budget and a
@@ -11,16 +11,18 @@ import { type Generated, Kysely, PostgresDialect } from "kysely";
 import { Pool } from "pg";
 
 import {
+  ALICE,
   assertQueryBudget,
   countingPool,
   kyselyQueryCounter,
   prismaQueryCounter,
   reset,
+  testDatabaseUrl,
 } from "./contract.js";
 import { PrismaClient } from "./prisma/generated/client.js";
 
 const { pool, counter } = countingPool();
-const url = process.env.STYLE_TEST_DATABASE_URL ?? "";
+const url = testDatabaseUrl();
 
 interface Database {
   orders: { id: Generated<string>; status: string; owner_id: string | null };
@@ -36,8 +38,8 @@ interface Database {
 async function seed(n: number): Promise<void> {
   await reset(pool);
   await pool.query(
-    "INSERT INTO orders (status, owner_id) SELECT 'new', 'alice' FROM generate_series(1, $1)",
-    [n],
+    "INSERT INTO orders (status, owner_id) SELECT 'new', $2 FROM generate_series(1, $1)",
+    [n, ALICE],
   );
   await pool.query(
     "INSERT INTO order_items (order_id, sku, quantity) SELECT o.id, 'sku-' || k, 1 FROM orders o, generate_series(1, 2) k",

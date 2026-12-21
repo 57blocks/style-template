@@ -68,7 +68,7 @@ func (s sloppy) put(c *gin.Context) {
 	covered := orderhttp.Regions(c)
 	c.Status(s.locked(ctx, func(repo *repository.RegionRepository) int {
 		sub, _ := repo.Subtree(ctx, covered)
-		exists, _ := repo.Exists(ctx, code)
+		_, exists, _ := repo.Lookup(ctx, code)
 		if s.scope && (!slices.Contains(sub, body.Parent) || (exists && !s.writable(ctx, repo, covered, code))) {
 			return http.StatusNotFound
 		}
@@ -101,7 +101,7 @@ func (s sloppy) del(c *gin.Context) {
 	ctx, code := c.Request.Context(), c.Param("code")
 	covered := orderhttp.Regions(c)
 	c.Status(s.locked(ctx, func(repo *repository.RegionRepository) int {
-		exists, _ := repo.Exists(ctx, code)
+		_, exists, _ := repo.Lookup(ctx, code)
 		if !exists || !s.writable(ctx, repo, covered, code) {
 			return http.StatusNotFound
 		}

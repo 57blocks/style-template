@@ -133,7 +133,7 @@ func TestBadListRegionsFilterUnscoped(t *testing.T) {
 // fromTop answers a depth filter from the tree's top-level regions, ignoring
 // covered: the scoped list without depth is right, the depth filter leaks.
 func (u unscopedRegions) fromTop(ctx context.Context, covered []string, f repository.RegionFilter) ([]repository.Region, error) {
-	if f.Depth < 0 {
+	if f.Depth == nil {
 		return u.RegionRepository.ListSubtree(ctx, covered, f)
 	}
 	rows, err := u.db.QueryContext(ctx, `WITH RECURSIVE t(code, parent, depth) AS (
@@ -251,7 +251,7 @@ func (u unscopedRegions) like(ctx context.Context, covered []string, f repositor
 		SELECT code, parent FROM regions WHERE code = ANY($1)
 		UNION SELECT r.code, r.parent FROM regions r JOIN scope s ON r.parent = s.code
 	) SELECT code, coalesce(parent, '') FROM scope
-	WHERE ($4 = '' OR code LIKE '%' || lower($4) || '%') AND code > $2 ORDER BY code LIMIT $3`, covered, f.AfterCode, f.Limit, f.Search)
+	WHERE ($4::text IS NULL OR code LIKE '%' || lower($4) || '%') AND code > $2 ORDER BY code LIMIT $3`, covered, f.AfterCode, f.Limit, f.Search)
 	if err != nil {
 		return nil, fmt.Errorf("list: %w", err)
 	}

@@ -1,4 +1,4 @@
-// The only way the service calls other HTTP services (BE-003).
+// The only way the service calls other HTTP services.
 export async function getJson(
   url: string,
   timeoutMs: number,

@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+  "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<!-- checkstyle.xml for test code. Left out: MagicNumber (a test spells out the status codes
+     and sizes it checks) and ImportControl (a test wires a controller to a real repository). -->
+<module name="Checker">
+  <property name="severity" value="error"/>
+  <module name="TreeWalker">
+    <module name="AvoidStarImport"/>            <!-- STY-002 -->
+    <module name="MethodName"/>                 <!-- STY-003 -->
+    <module name="LocalVariableName"/>          <!-- STY-003 -->
+    <module name="TypeName"/>                   <!-- STY-003 -->
+    <module name="MissingSwitchDefault"/>       <!-- STY-014 -->
+    <module name="IllegalCatch"/>               <!-- STY-015 -->
+  </module>
+</module>

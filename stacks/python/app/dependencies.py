@@ -1,8 +1,8 @@
 """Composition root: builds per-request sessions and services for the routers.
 
-Routers depend on these providers, never on the database (BE-001). Each request
-gets its own session, committed when the endpoint returns, so concurrent
-requests never share a connection (BE-011).
+Routers depend on these providers, never on the database. Each request gets
+its own session, committed when the endpoint returns, so concurrent requests
+never share a connection.
 """
 
 from collections.abc import AsyncIterator

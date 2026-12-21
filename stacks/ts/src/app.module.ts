@@ -1,11 +1,10 @@
 // The application module: every controller, with the auth guard applied to
-// all of them (BE-017). Tests load this module, so they test this wiring.
+// all of them. Tests load this module, so they test this wiring.
 import { Module } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { Pool } from "pg";
 
 import { CallerGuard } from "./auth/caller.guard.js";
-import { loadConfig } from "./config.js";
 import { AdminController } from "./orders/admin.controller.js";
 import { OrdersController } from "./orders/orders.controller.js";
 import { OrdersRepository } from "./orders/orders.repository.js";
@@ -20,6 +19,10 @@ import {
 } from "./regions/regions.controller.js";
 import { RegionsRepository } from "./regions/regions.repository.js";
 import { RegionsService } from "./regions/regions.service.js";
+
+// The injection token for the database URL the Pool connects to; createApp
+// provides its value from the config.
+export const DATABASE_URL_TOKEN = "database-url";
 
 @Module({
   controllers: [
@@ -39,8 +42,9 @@ import { RegionsService } from "./regions/regions.service.js";
     PaymentsRepository,
     {
       provide: Pool,
-      useFactory: () =>
-        new Pool({ connectionString: loadConfig().databaseUrl }),
+      useFactory: (databaseUrl: string) =>
+        new Pool({ connectionString: databaseUrl }),
+      inject: [DATABASE_URL_TOKEN],
     },
     { provide: APP_GUARD, useClass: CallerGuard },
   ],

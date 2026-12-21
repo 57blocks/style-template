@@ -11,7 +11,7 @@ security:
 paths:
   /preflight:
     post:
-      # expect-clean: BE-009, BE-010, BE-014
+      # expect-clean: BE-009, BE-010
       operationId: preflightThing
       x-roles: []
       x-idempotency: none

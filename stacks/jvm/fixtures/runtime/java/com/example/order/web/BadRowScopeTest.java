@@ -1,7 +1,7 @@
 package com.example.order.web;
 
 import com.example.order.repository.OrderContract;
-import com.example.order.repository.OrderRepository;
+import com.example.region.repository.RegionRepository;
 import com.example.web.CallerInterceptor;
 import com.example.web.CallerInterceptor.RequiresRole;
 import com.example.web.WebConfig;
@@ -26,7 +26,7 @@ class BadRowScopeTest {
     /** The SQL a variant runs and the regions it binds, chosen from the caller's regions. */
     record Plan(String sql, List<String> regions) {}
 
-    static final String IN_SCOPE = OrderRepository.REGION_SCOPE_SQL
+    static final String IN_SCOPE = RegionRepository.REGION_SCOPE_SQL
             + " SELECT id FROM orders WHERE id = :id AND region IN (SELECT code FROM scope)";
     static final String ANY = "SELECT id FROM orders WHERE id = :id";
     static final String EXACT = "SELECT id FROM orders WHERE id = :id AND region IN (:regions)";

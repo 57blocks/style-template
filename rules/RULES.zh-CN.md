@@ -70,7 +70,6 @@ N+1 查询和幂等性在源码里看不出来；只有代码对着数据库运�
    - 接着同一个 helper 用同一个键同时发送 10 次请求，就像客户端在超时后重试那样（BE-011）：每个响应都必须是 2xx 且 id 相同，并且只存储一行。先查后插的实现（按键 SELECT，不存在就 INSERT）能通过所有顺序检查，却在这里失败：竞争的请求都没查到记录，输掉的请求撞上唯一索引。`INSERT … ON CONFLICT DO NOTHING` 能通过。
    - 在此之前，它会用另一个请求体复用同一个键（BE-012）。这是客户端的 bug，不是重试：端点必须返回 422，不改动已存储的订单，并且对原始请求体仍返回原来的结果。正确实现在键旁边存储一个指纹（规范化请求的 sha256，而不是原始字节的，所以 JSON 格式无关紧要）（`orders.idempotency_fingerprint`，迁移 V5），重复请求时进行比较。
    - 然后 Bob 用另一个请求体发送 Alice 的键（BE-013）。键由客户端选择，所以两个调用方迟早会撞键：Bob 必须得到他自己的新订单，而不是 Alice 的，也不能得到一个会告诉他"她的键存在"的 422。键在 `(idempotency_scope, idempotency_key)` 上唯一（迁移 V6），scope 就是调用方（`X-User-Id` 代替真实的身份认证）。
-   - `assertKeyExpiry`（BE-014）测试清理任务：三个已超过 TTL 的键（多于一个批次）必须被释放并可再次使用，而一个距 TTL 还有一小时的键必须保留并继续返回它的结果。没有这个新键，一个释放所有键的任务也能通过。TTL 是 spec 中的 `x-idempotency-ttl`（lint 要求每个写操作都有）；任务释放的是键而不是订单，用 `FOR UPDATE SKIP LOCKED` 分批处理，并使用 `created_at` 上的部分索引。
 
 #### 分页（BE-016）
 
@@ -197,15 +196,17 @@ TS 测试启动真实的 `AppModule`（含 guard），而不是在测试中拼�
 
 #### 定时任务（BE-015）
 
-清理工作作为定时任务运行，在 [`contracts/deploy/jobs.yaml`](../deploy/jobs.yaml) 中声明一次：名称、它执行的 TTL、cron 调度表达式、advisory lock id，以及每个技术栈一个只运行一次的入口（一个 `cmd/` 二进制、`python -m`、一个编译后的 Node 脚本、一个 Gradle `JavaExec` 任务）。任何调度器都可以运行这些命令；`tooling/scripts/render-cronjobs.mjs <stack> --image …` 会渲染出 Kubernetes CronJob（`concurrencyPolicy: Forbid`）。
+定时任务在 [`contracts/deploy/jobs.yaml`](../deploy/jobs.yaml) 中声明：名称、cron 调度表达式、它自己的 advisory lock id，以及每个技术栈一个只运行一次的入口（一个 `cmd/` 二进制、`python -m`、一个编译后的 Node 脚本、一个 Gradle `JavaExec` 任务）。任何调度器都可以运行这些命令；`tooling/scripts/render-cronjobs.mjs <stack> --image …` 会渲染出 Kubernetes CronJob（`concurrencyPolicy: Forbid`）。模板自己不声明任何任务。
 
-- **静态检查**（`make check-jobs`，包含在 `make check` 中）：每个带 `x-idempotency-ttl` 的操作都有一个执行它的任务；调度间隔不超过 TTL/2；任务有 lock id，每个技术栈都有入口，且其任务代码使用该 id。
-- **在运行时**（`assertSingleFlight`）：另一个会话持有锁时，任务运行必须跳过且不做任何改动；锁空闲时必须运行；运行后 `pg_locks` 必须显示没有持有者。反面用例：不加锁的任务，以及从不释放锁的任务。
+任务通过所在技术栈的单实例运行 helper 来做它的工作（`internal/platform/singleflight`、`app/platform/single_flight.py`、`src/platform/single-flight.ts`、`com.example.platform.SingleFlight`）。helper 固定一个连接，通过锁 repository 在这个连接上拿锁（加锁语句也是 SQL，所以和其他 SQL 一样放在 repository 里）；另一个实例持有锁时跳过，并且即使工作失败也在同一个连接上释放锁。
+
+- **静态检查**（`make check-jobs`，包含在 `make check` 中）：每个任务都有调度表达式，以及一个不和其他任务共用的 lock id；每个技术栈都有入口文件。
+- **在运行时**（`assertSingleFlight`）：每个技术栈的 helper 运行一个只存在于测试中的任务。另一个会话持有锁时，运行必须跳过且不做任何改动；锁空闲时必须运行；运行后 `pg_locks` 必须显示没有持有者。反面用例：不加锁的任务，以及从不释放锁的任务。
 - **实际运行**：`make verify` 对测试数据库运行 `jobs.yaml` 中的每个入口命令，因此可以确认调度器的命令能用。
 
 既然 CronJob 已经禁止重叠，为什么还要锁：`Forbid` 只管一个集群中的一个 CronJob。两个集群、一次手动运行，或在每个副本进程内调度的同一任务，仍会重叠。
    计数在驱动层完成：pgx `QueryTracer`（Go）、SQLAlchemy 的 `before_cursor_execute`（Python）、包装过的 `pool.query`（TS）、JDBC `Connection` 代理（Java）。
-3. **helper 本身也经过测试。** 每个技术栈在 `fixtures/runtime` 中都有一个故意写错的 repository（逐行加载条目；插入时忽略键）。`make verify` 对它运行同样的 helper，并要求断言失败时报出 BE-008 和 BE-009。一个错误的端点（从不读取请求头）必须以 BE-010 失败；一个先查后插的端点（两条语句之间有 50 ms 停顿，模拟生产环境延迟）必须以 BE-011 失败；一个只按请求头作键的端点（ON CONFLICT，没有指纹）必须以 BE-012 失败；所有人共用一个 scope 调用的正确实现服务必须以 BE-013 失败；比较方向写反的清理任务必须以 BE-014 失败。
+3. **helper 本身也经过测试。** 每个技术栈在 `fixtures/runtime` 中都有一个故意写错的 repository（逐行加载条目；插入时忽略键）。`make verify` 对它运行同样的 helper，并要求断言失败时报出 BE-008 和 BE-009。一个错误的端点（从不读取请求头）必须以 BE-010 失败；一个先查后插的端点（两条语句之间有 50 ms 停顿，模拟生产环境延迟）必须以 BE-011 失败；一个只按请求头作键的端点（ON CONFLICT，没有指纹）必须以 BE-012 失败；所有人共用一个 scope 调用的正确实现服务必须以 BE-013 失败。
 
 | | Go | Python | TS | Java |
 |---|---|---|---|---|
@@ -226,7 +227,7 @@ TS 测试启动真实的 `AppModule`（含 guard），而不是在测试中拼�
 - **每条开启的 TypeScript lint 规则都有编号。** `strict-type-checked` 的规则映射到 STY-004（注释指令）、STY-005（promise 和错误）、STY-009（`no-unsafe-*`、非空断言）和 STY-011。开启没有编号的规则会被 verify 拒绝。`no-unsafe-class-instance-assignment` 已关闭：在需要类类型的地方传对象字面量，正是 Nest 接收选项的方式。
 - **测试放在项目原本放测试的地方。** `*.test.ts`、`*-test.ts`、`*.spec.ts` 以及 `test/` 或 `tests/` 目录适用测试规则：那里允许 `console`、复杂度、`!` 和类型宽松的测试数据。
 - **STY-007（TS）接受常见的配置文件名**：`config/`、`config.*`、`*.config.*`、`env.*`、`*-env.*`、`*.env.*`。在语句、字段或装饰器上方的 `// STY-007: <reason>` 注释，可以覆盖配置模块处理不了的情况：在模块加载时、依赖注入尚未存在时就被求值的装饰器参数。
-- **入口文件不豁免 STY-007。** 读取 `process.env.NODE_ENV === "test"` 的入口文件（为了让 logger 静默，或在测试 import `main.ts` 时不监听）是在生产代码里放了测试分支；豁免入口文件还会让它们绕过配置模块的检查读取密钥。修法是结构性的：`src/app.ts` 导出 `createApp({ logger })`；`src/main.ts` 加载配置、调用它并开始监听，没有任何分支；测试自己构建 app（`createApp({ logger: false })`，或用 `Test.createTestingModule` 覆盖 provider），从不 import `main.ts`。STY-007 的报错消息也是这么说的。
+- **入口文件不豁免 STY-007。** 读取 `process.env.NODE_ENV === "test"` 的入口文件（为了让 logger 静默，或在测试 import `main.ts` 时不监听）是在生产代码里放了测试分支；豁免入口文件还会让它们绕过配置模块的检查读取密钥。修法是结构性的：`src/app.ts` 导出 `createApp({ logger, databaseUrl })`；`src/main.ts` 加载配置、调用它并开始监听，没有任何分支；测试自己构建 app（`createApp({ logger: false, databaseUrl })`，或用 `Test.createTestingModule` 覆盖 provider），从不 import `main.ts`。STY-007 的报错消息也是这么说的。
 - **用项目自己的 TypeScript 来 lint 项目。** TypeScript 6 不会加载 `@types/node`，除非 `types` 中写明了它，所以用 TS 6 lint 一个 TS 5 项目时，每个 `Buffer` 和 `process` 都被报告为无法解析，`no-unsafe-*` 又把它放大成上千条报告。gate 把 TS2591（"Do you need to install type definitions for node"）归为 INFRA，所以 agent 会去修环境而不是改代码。请用项目自己的 TypeScript，或在其 tsconfig 中写明 `types`。
 - **无论用什么语言写，迁移都会被锁定。** 校验和锁（BE-007）覆盖任何以迁移方式命名的文件（`V3__x.sql`、`0012_x.ts`、`.js`、`.py`）；列出它们的 `index.ts` 不被锁定。以迁移方式命名、包含 `migration.sql` 的目录（Prisma）以 `<dir>/migration.sql` 的形式被锁定；`migration_lock.toml` 不是迁移。
 - **Kysely 和 Prisma 迁移也按 BE-006 检查。** 五条 ast-grep 规则检查 `**/migrations/**` 下的 Kysely 迁移：在已有表上不带 CONCURRENTLY 建索引、没有 `lock_timeout`、`addForeignKeyConstraint`、`setNotNull()` 和 `setDataType()`。在同一迁移中新建的表上建索引没问题。Prisma 生成的 `CREATE INDEX` 不带 CONCURRENTLY：用 `prisma migrate dev --create-only` 创建迁移，然后编辑 SQL。CONCURRENTLY 能否执行，取决于你的迁移执行器是否把文件包在一个事务里；如果是，就给这个索引单独一个迁移。
@@ -383,7 +384,7 @@ hook 的 shell 检查是启发式的，其他 agent 也不运行 Claude Code hoo
 - **永远匹配不到的模式会静默失败。** ast-grep 把 Go 模式 `os.Getenv($A)` 解析为类型转换；规则改为匹配 `call_expression` 节点和被调用者的文本。每条规则都需要一个必须失败的反面用例。
 - **匹配要窄。** TODO 规则匹配以 `TODO` 开头的注释，而不是任何提到它的注释。
 - **正确实现被报告、而代码确实正确时，修规则。** BE-002 要求拼接中有变量或函数调用，所以分在两行的两个常量（`"INSERT …" + " ON CONFLICT …"`）能通过。报告正确时（STY-008 报告过长的函数），修代码。
-- **常量 SQL 片段不是注入。** UPPER_CASE 名字是常量 SQL 片段，可以拼接；其他任何变量、字段或调用都不行（BE-002）。Python 保持单个字面量（相邻字符串），因为 Ruff 的 S608 不由我们修改。
+- **常量 SQL 片段不是注入。** 命名常量是 SQL 片段，可以拼接：UPPER_CASE，Go 里则是以 `SQL` 结尾的 const（Go 的名字从不全大写）。其他任何变量、字段或调用都不行（BE-002）。Python 的检查用 ast-grep 规则，而不是 Ruff 的 S608：S608 会报出所有拼接，分不清常量和输入。
 - **tree-sitter 可能误读某种写法。** 它把 Kysely 带类型参数的标签模板（`` sql<string>`…` ``）解析成比较运算，所以 BE-002 的拼接分支要求必须有 `+`。
 - **分层规则放过接线代码。** 测试和 `main` 会把所有层组装起来，所以 BE-001 的 depguard 规则排除测试文件（`!$test`）。
 - **风格规则适配框架。** Nest 的装饰器工厂是 PascalCase 常量，它的模块是加了装饰器的空类，未使用的回调参数是 `_`；STY-003 和 `no-extraneous-class` 都允许这三者，反面用例仍违反 STY-003。
@@ -405,7 +406,7 @@ hook 的 shell 检查是启发式的，其他 agent 也不运行 Claude Code hoo
 - **Checkstyle 的 `${config_loc}` 不是配置文件所在的位置。** Gradle 把它设为 `config/checkstyle/`；`configDirectory` 指向 `config/`，ImportControl 才能找到它的文件。
 - **各工具的行号不一致。** squawk 的 JSON 行号从 0 开始，ruff 和 ast-grep 的（加 1 之后）从 1 开始；格式化工具的报告指向一个 hunk 的起始位置。verify 会把它们统一；新工具也需要同样处理。
 - **即使没有失败，测试运行器的输出中也会包含规则编号。** pytest 会打印失败的源代码行，而源代码中提到了 `BE-008`。verify 匹配的是断言行本身（`E AssertionError: BE-008:`、Go 的 `_test.go:N: BE-008:` 行、JUnit 的 `<failure message=…BE-008:`）。
-- **绝不要对反面用例运行格式化工具。** `fixtures/unformatted` 和 import 顺序的反面用例是故意写错的；`golangci-lint fmt ./...` 或 `ruff format fixtures` 会"修好"它们，STY-001/STY-002 就不再触发。请通过 `make fmt` 格式化，它只处理生产代码。
+- **绝不要对反面用例运行格式化工具。** `fixtures/unformatted` 和 import 顺序的反面用例是故意写错的；`golangci-lint fmt ./...` 或 `ruff format fixtures` 会"修好"它们，STY-001/STY-002 就不再触发。请通过 `make fmt` 格式化，它格式化代码和测试，从不碰反面用例。
 - **先构建，再列出。** 在编译步骤之后再列出编译后的测试，并把空列表当作错误：不带文件的 `node --test` 会搜索整个目录并运行 `.ts` 源文件，这些文件会在装饰器上失败。
 - **快速的 TypeScript 加载器可能会破坏框架。** tsx 和 Node 的类型剥离不会生成装饰器元数据，而 Nest 的依赖注入需要它。TypeScript 测试用 tsc 编译（`tsconfig.test.json`）。
 - **挂载测试要读的东西。** Gradle 容器挂载整个仓库，以 `stacks/jvm/` 作为工作目录，因为 Java 测试要读 `contracts/api/openapi.yaml`。
@@ -422,7 +423,6 @@ hook 的 shell 检查是启发式的，其他 agent 也不运行 Claude Code hoo
 - **竞争测试需要真实存在的时间窗口。** 在本地数据库上的两个请求在一毫秒内就完成了，所以缺少锁也可能侥幸通过。反面用例扩大了检查和写入之间的窗口，而开着锁的同样窗口必须通过。
 - **路由清单必须能看到嵌套的路由器。** FastAPI 把通过 `include_router` 引入的路由器作为私有包装保存在 `app.routes` 中；`served_routes()` 会遍历这些包装。如果升级改变了它们，它就什么都找不到，覆盖检查会明确失败，这是安全的出错方式。
 - **规则也检查模板自己的测试。** 路由覆盖测试漏掉的 controller 会表现为 BE-017（"在 spec 中但没有路由提供服务"）。
-- **过期测试需要一个必须保留下来的键。** 只测试旧键会消失，会放过一个删除所有东西的任务，这比什么都不删的任务更糟：正在进行的重试会因此写入两次。
 
 ### 数据库和并发
 

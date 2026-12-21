@@ -1,4 +1,4 @@
-// The only module that reads the environment (STY-007).
+// The only module that reads the environment.
 export interface Config {
   databaseUrl: string;
   port: number;

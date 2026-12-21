@@ -39,13 +39,17 @@ select = [
   "C901",    # STY-008 complexity
   "ANN401",  # STY-009 typing.Any
   "PLR2004", # STY-013 magic value in a comparison
-  "S608",    # BE-002 SQL built from strings
   "S113",    # BE-003 requests/httpx call without timeout
 ]
 # SIM105 suggests contextlib.suppress(Exception), which swallows errors the
 # same way S110 forbids. An agent that follows it trades one finding for none.
 ignore = ["SIM105"]
 external = ["STY"]
+
+# STY-013 is off in tests and their contract helpers: they spell out the values
+# they check (status codes, row counts).
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR2004"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10

@@ -14,8 +14,6 @@
 //   - and an endpoint test through the framework: a call to its
 //     assertIdempotentEndpoint helper, which sends real HTTP requests with and
 //     without the Idempotency-Key header (BE-010 to BE-013);
-//   - and a declared key lifetime (`x-idempotency-ttl`) with a test of the
-//     cleanup job through the assertKeyExpiry helper (BE-014).
 //   - every operation needs a caller (global `security`, or its own), unless it
 //     says `security: []` with an x-public-reason (BE-017); every stack has a
 //     route-coverage test (assertRouteCoverage), which checks every served
@@ -175,7 +173,6 @@ function checkSpec(spec, STACKS) {
         line: lineCounter.linePos(idNode.key.range[0]).line,
         list: opNode.get("x-list") === true,
         maxPageReason: String(opNode.get("x-max-page-size-reason") ?? "").trim(),
-        ttl: opNode.get("x-idempotency-ttl"),
         params: opNode.get("parameters")?.toJS(doc) ?? [],
         security: opNode.get("security")?.toJS(doc),
         publicReason: opNode.get("x-public-reason"),
@@ -286,8 +283,6 @@ function checkSpec(spec, STACKS) {
       if (problems.length)
         findings.push({ file, line: op.line, native: "api-tests:BE-016", message: `BE-016: ${op.id} is a list operation but ${problems.join("; ")}. An unbounded list endpoint lets one request read the whole table.` });
     }
-    if (op.write && !op.natural && !op.noIdempotency && !/^P(T?\d+[DHM])+$/.test(String(op.ttl ?? "")))
-      findings.push({ file, line: op.line, native: "api-tests:BE-014", message: `BE-014: ${op.id} is a write operation with no x-idempotency-ttl (an ISO 8601 duration such as PT24H): how long is its Idempotency-Key honoured?` });
     for (const [stack, s] of Object.entries(STACKS)) {
       if (op.list && !calls(tests[stack], s.budget, op.id))
         findings.push({ file, line: op.line, native: "api-tests:BE-008", message: `BE-008: ${op.id} is a list operation with no ${s.budget}(…"${op.id}"…) test in ${s.dir}. Add one: it fails on N+1 queries.` });
@@ -297,8 +292,6 @@ function checkSpec(spec, STACKS) {
         findings.push({ file, line: op.line, native: "api-tests:BE-009", message: `BE-009: ${op.id} is a write operation with no ${s.idem}(…"${op.id}"…) test in ${s.dir}. Add one: it repeats the request and checks nothing happens twice.` });
       if (op.write && !op.natural && !op.noIdempotency && !calls(tests[stack], s.endpoint, op.id))
         findings.push({ file, line: op.line, native: "api-tests:BE-010", message: `BE-010: ${op.id} is a write operation with no ${s.endpoint}(…"${op.id}"…) test in ${s.dir}. Add one: it sends the HTTP request with and without Idempotency-Key.` });
-      if (op.write && !op.natural && !op.noIdempotency && !calls(tests[stack], s.expiry, op.id))
-        findings.push({ file, line: op.line, native: "api-tests:BE-014", message: `BE-014: ${op.id} is a write operation with no ${s.expiry}(…"${op.id}"…) test in ${s.dir}. Add one: it runs the key cleanup job on an expired and a fresh key.` });
     }
   }
 }

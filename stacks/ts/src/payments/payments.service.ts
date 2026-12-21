@@ -1,4 +1,4 @@
-// Records payments the payment processor reports, once per paymentRef (BE-023).
+// Records payments the payment processor reports, once per paymentRef.
 import { Injectable } from "@nestjs/common";
 
 import {
@@ -18,7 +18,23 @@ export interface RecordPayment {
   amount: number;
 }
 
+export interface PaymentDto {
+  id: number;
+  paymentRef: string;
+  orderId: number;
+  amount: number;
+}
+
 const PAYMENT_REF = /^[A-Za-z0-9_-]{1,64}$/;
+
+function toDto(payment: Payment): PaymentDto {
+  return {
+    id: payment.id,
+    paymentRef: payment.paymentRef,
+    orderId: payment.orderId,
+    amount: payment.amount,
+  };
+}
 
 @Injectable()
 export class PaymentsService {
@@ -29,7 +45,7 @@ export class PaymentsService {
   // amount is a conflict. Reports whether this call created it.
   async record(
     req: RecordPayment,
-  ): Promise<{ payment: Payment; created: boolean }> {
+  ): Promise<{ payment: PaymentDto; created: boolean }> {
     if (
       !PAYMENT_REF.test(req.paymentRef) ||
       !isPositiveInt(req.orderId) ||
@@ -49,7 +65,7 @@ export class PaymentsService {
       result.payment.amount !== req.amount
     )
       throw new PaymentConflictError();
-    return result;
+    return { payment: toDto(result.payment), created: result.created };
   }
 }
 

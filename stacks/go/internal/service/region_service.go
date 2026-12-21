@@ -16,9 +16,9 @@ import (
 // Errors of region management. Handlers map them to 404, 409 and 400.
 var (
 	// ErrRegionNotFound: the region or parent is outside the caller's scope,
-	// or doesn't exist. One error for both, so scope can't be probed (BE-022).
+	// or doesn't exist. One error for both, so scope can't be probed.
 	ErrRegionNotFound = errors.New("region not found")
-	// ErrRegionConflict: the write would break the tree (BE-021).
+	// ErrRegionConflict: the write would break the tree.
 	ErrRegionConflict = errors.New("region conflict")
 	// ErrInvalidRegion: a malformed code or a missing parent.
 	ErrInvalidRegion = errors.New("invalid region")
@@ -27,7 +27,7 @@ var (
 var regionCode = regexp.MustCompile(`^[a-z][a-z0-9-]{1,30}$`)
 
 // RegionStore is the repository the region service needs: every write runs
-// in its tree lock (BE-024).
+// in its tree lock.
 type RegionStore interface {
 	InTreeLock(ctx context.Context, fn func(tx *repository.RegionRepository) error) error
 	ListSubtree(ctx context.Context, covered []string, f repository.RegionFilter) ([]repository.Region, error)
@@ -35,15 +35,16 @@ type RegionStore interface {
 
 // ListQuery is a listRegions request: Limit rows, sorted by Sort ("" =
 // "code"), after the opaque cursor After ("" = from the start), optionally
-// only Parent's direct sub-regions or only Depth levels (NoDepth = all).
+// only Parent's direct sub-regions or only Depth levels (nil = all).
 type ListQuery struct {
 	Limit  int
 	After  string
 	Parent string
-	Depth  int
+	Depth  *int
 	Sort   string
-	// Search keeps only regions whose code contains it, case ignored; "" = all.
-	Search string
+	// Search keeps only regions whose code contains it, case ignored; nil =
+	// no search. An empty one is refused, as the spec's minLength says.
+	Search *string
 }
 
 // RegionDTO is a region as the API returns it; Parent is null for a top-level region.
@@ -52,14 +53,14 @@ type RegionDTO struct {
 	Parent *string `json:"parent"`
 }
 
-// RegionPage is one page of regions. NextAfter is the cursor of the next
-// page (a code), nil on the last one.
+// RegionPage is one page of regions. NextAfter is the opaque cursor of the
+// next page, valid only with the sort that issued it; nil on the last one.
 type RegionPage struct {
 	Items     []RegionDTO `json:"items"`
 	NextAfter *string     `json:"nextAfter"`
 }
 
-// List returns a page of the caller's subtree (BE-016, BE-020): the covered
+// List returns a page of the caller's subtree: the covered
 // regions and everything below them, or with q.Parent only that region's
 // direct sub-regions within the subtree, or with q.Depth only the regions at
 // most that many levels below a covered one; nothing for a caller who covers
@@ -96,10 +97,10 @@ func (s *RegionService) List(ctx context.Context, covered []string, q ListQuery)
 //
 // A region admin covering regions R may write only strictly below R: the
 // target and any new parent must lie in the subtree of R, and the regions in R
-// themselves are read-only to them (BE-022). Writes keep the tree a tree: no
-// region may become its own ancestor, and a region with sub-regions or orders
-// can't be deleted (BE-021). Each write checks and changes the tree inside
-// one tree lock, so concurrent writes can't combine into a broken tree (BE-024).
+// themselves are read-only to them. Writes keep the tree a tree: no region
+// may become its own ancestor, and a region with sub-regions or orders can't
+// be deleted. Each write checks and changes the tree inside one tree lock, so
+// concurrent writes can't combine into a broken tree.
 type RegionService struct {
 	regions RegionStore
 }
@@ -126,7 +127,7 @@ func writable(ctx context.Context, tx *repository.RegionRepository, covered []st
 }
 
 // PutRoot creates code as a top-level region, for a region-root-admin; it
-// reports whether it created it (BE-021, BE-023, BE-024). Repeating it is a
+// reports whether it created it. Repeating it is a
 // no-op; a code that exists under a parent is ErrRegionConflict, never moved
 // to the top: moves are Put's, inside a region admin's scope.
 func (s *RegionService) PutRoot(ctx context.Context, code string) (bool, error) {
@@ -153,8 +154,8 @@ func (s *RegionService) PutRoot(ctx context.Context, code string) (bool, error) 
 	return created, nil
 }
 
-// DeleteRoot removes an empty top-level region, for a region-root-admin
-// (BE-021, BE-023, BE-024). A code that isn't a top-level region is
+// DeleteRoot removes an empty top-level region, for a region-root-admin. A
+// code that isn't a top-level region is
 // ErrRegionNotFound: sub-regions are Delete's, inside a region admin's scope.
 func (s *RegionService) DeleteRoot(ctx context.Context, code string) error {
 	err := s.regions.InTreeLock(ctx, func(tx *repository.RegionRepository) error {
@@ -193,8 +194,8 @@ func deleteEmpty(ctx context.Context, tx *repository.RegionRepository, code stri
 	return err //nolint:wrapcheck // STY-004: the repository already says which region.
 }
 
-// Put creates code under parent or moves it there (BE-021..024); it reports
-// whether it created the region.
+// Put creates code under parent or moves it there; it reports whether it
+// created the region.
 func (s *RegionService) Put(ctx context.Context, covered []string, code, parent string) (bool, error) {
 	if !regionCode.MatchString(code) || parent == "" {
 		return false, ErrInvalidRegion
@@ -224,7 +225,7 @@ func (s *RegionService) Put(ctx context.Context, covered []string, code, parent 
 // checkMove refuses touching an existing region outside the writable scope,
 // and a move that would make code its own ancestor.
 func checkMove(ctx context.Context, tx *repository.RegionRepository, scope map[string]bool, code, parent string) error {
-	exists, err := tx.Exists(ctx, code)
+	_, exists, err := tx.Lookup(ctx, code)
 	if err != nil {
 		return fmt.Errorf("put region: %w", err)
 	}
@@ -244,7 +245,7 @@ func checkMove(ctx context.Context, tx *repository.RegionRepository, scope map[s
 	return nil
 }
 
-// Delete removes an empty region strictly below the caller's regions (BE-021, BE-022, BE-024).
+// Delete removes an empty region strictly below the caller's regions.
 func (s *RegionService) Delete(ctx context.Context, covered []string, code string) error {
 	err := s.regions.InTreeLock(ctx, func(tx *repository.RegionRepository) error {
 		return deleteLocked(ctx, tx, covered, code)
@@ -270,9 +271,6 @@ func deleteLocked(ctx context.Context, tx *repository.RegionRepository, covered 
 // MaxRegionDepth is the deepest depth filter listRegions accepts (contracts/api/openapi.yaml).
 const MaxRegionDepth = 10
 
-// NoDepth is RegionFilter.Depth when no depth filter is given.
-const NoDepth = -1
-
 // MaxSearchLength is the longest keyword listRegions accepts (contracts/api/openapi.yaml).
 const MaxSearchLength = 30
 
@@ -280,21 +278,16 @@ const MaxSearchLength = 30
 var regionSorts = []string{"code", "-code", "parent", "-parent"}
 
 // toFilter checks q and turns it into the repository's filter: a limit within
-// 1..MaxPageSize; a parent that is "" or a region code; a depth within
-// 0..MaxRegionDepth or NoDepth, and not together with a parent; a known sort;
-// and a cursor that is "" or one this sort issued.
+// 1..MaxPageSize; a parent that is "" or a region code; a depth that is absent
+// or within 0..MaxRegionDepth, and not together with a parent; a search that
+// is absent or 1..MaxSearchLength characters; a known sort; and a cursor that
+// is "" or one this sort issued.
 func toFilter(q ListQuery) (repository.RegionFilter, bool) {
 	f := repository.RegionFilter{Parent: q.Parent, Depth: q.Depth, Limit: q.Limit, Sort: q.Sort, Search: q.Search}
-	if utf8.RuneCountInString(q.Search) > MaxSearchLength {
-		return f, false
-	}
 	if f.Sort == "" {
 		f.Sort = "code"
 	}
-	if f.Limit < 1 || f.Limit > MaxPageSize || f.Depth < NoDepth || f.Depth > MaxRegionDepth || !slices.Contains(regionSorts, f.Sort) {
-		return f, false
-	}
-	if (f.Parent != "" && f.Depth != NoDepth) || (f.Parent != "" && !regionCode.MatchString(f.Parent)) {
+	if !validBounds(q) || !slices.Contains(regionSorts, f.Sort) {
 		return f, false
 	}
 	if q.After == "" {
@@ -303,6 +296,19 @@ func toFilter(q ListQuery) (repository.RegionFilter, bool) {
 	var ok bool
 	f.AfterParent, f.AfterCode, ok = decodeCursor(q.After, f.Sort)
 	return f, ok
+}
+
+// validBounds checks the sizes and combinations of q's parameters.
+func validBounds(q ListQuery) bool {
+	switch {
+	case q.Limit < 1 || q.Limit > MaxPageSize:
+		return false
+	case q.Search != nil && (*q.Search == "" || utf8.RuneCountInString(*q.Search) > MaxSearchLength):
+		return false
+	case q.Depth != nil && (*q.Depth < 0 || *q.Depth > MaxRegionDepth || q.Parent != ""):
+		return false
+	}
+	return q.Parent == "" || regionCode.MatchString(q.Parent)
 }
 
 // encodeCursor makes the opaque cursor after the row (parent, code) in sort.

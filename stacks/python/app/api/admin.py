@@ -1,4 +1,4 @@
-"""Support endpoints: every route needs the admin role (BE-019)."""
+"""Admin endpoints: every route needs the admin role."""
 
 from typing import Annotated
 

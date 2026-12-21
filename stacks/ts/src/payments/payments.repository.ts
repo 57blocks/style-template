@@ -1,6 +1,8 @@
-// Records payments once per payment_ref (BE-023).
+// Records payments once per payment_ref.
 import { Injectable } from "@nestjs/common";
 import { Pool } from "pg";
+
+import { isForeignKeyViolation } from "../platform/pg-errors.js";
 
 export interface Payment {
   id: number;
@@ -26,38 +28,43 @@ export class PaymentsRepository {
   // payment and whether this call created it. An existing row is returned as
   // it is: the caller compares it.
   async record(
-    p: Omit<Payment, "id">,
+    payment: Omit<Payment, "id">,
   ): Promise<{ payment: Payment; created: boolean }> {
     let rows: { id: string }[];
     try {
       ({ rows } = await this.pool.query<{ id: string }>(RECORD_SQL, [
-        p.paymentRef,
-        p.orderId,
-        p.amount,
+        payment.paymentRef,
+        payment.orderId,
+        payment.amount,
       ]));
     } catch (err) {
-      if ((err as { code?: string }).code === "23503")
-        throw new OrderMissingError(String(p.orderId));
+      if (isForeignKeyViolation(err))
+        throw new OrderMissingError(String(payment.orderId));
       throw err;
     }
     const inserted = rows[0];
     if (inserted !== undefined)
-      return { payment: { ...p, id: Number(inserted.id) }, created: true };
+      return {
+        payment: { ...payment, id: Number(inserted.id) },
+        created: true,
+      };
     const found = await this.pool.query<{
       id: string;
       payment_ref: string;
       order_id: string;
       amount: string;
-    }>(FIND_SQL, [p.paymentRef]);
-    const s = found.rows[0];
-    if (s === undefined)
-      throw new Error(`payment ${p.paymentRef} vanished after a conflict`);
+    }>(FIND_SQL, [payment.paymentRef]);
+    const stored = found.rows[0];
+    if (stored === undefined)
+      throw new Error(
+        `payment ${payment.paymentRef} vanished after a conflict`,
+      );
     return {
       payment: {
-        id: Number(s.id),
-        paymentRef: s.payment_ref,
-        orderId: Number(s.order_id),
-        amount: Number(s.amount),
+        id: Number(stored.id),
+        paymentRef: stored.payment_ref,
+        orderId: Number(stored.order_id),
+        amount: Number(stored.amount),
       },
       created: false,
     };

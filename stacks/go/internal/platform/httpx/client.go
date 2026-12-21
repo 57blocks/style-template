@@ -1,4 +1,5 @@
-// Package httpx builds the only HTTP clients the service uses (BE-003).
+// Package httpx builds the only HTTP clients the service uses: every outbound
+// call goes through one, so none runs without a timeout.
 package httpx
 
 import (

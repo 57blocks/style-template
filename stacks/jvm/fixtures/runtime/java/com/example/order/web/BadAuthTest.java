@@ -50,7 +50,7 @@ class BadAuthTest {
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
                         new OrderController(new OrderService(new OrderRepository(db.jdbc))), new AdminController())
                 .build();
-        OrderContract.assertRouteCoverage("../../contracts/api/openapi.yaml",
+        OrderContract.assertRouteCoverage(OrderContract.SPEC_FILE,
                 OrderContract.routesOf(OrderController.class, AdminController.class),
                 (method, path) -> OrderContract.anonymous(mvc, method, path));
     }
@@ -61,7 +61,7 @@ class BadAuthTest {
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new IgnoresOwnerController(db)).build();
         OrderRepository repo = new OrderRepository(db.jdbc);
         OrderContract.assertOwnerScoped("getOrder",
-                caller -> String.valueOf(repo.create(caller, "owner-key-" + caller, "fp", 1)),
+                caller -> String.valueOf(repo.create(caller, "owner-key-" + caller, "fp", 1).id()),
                 (caller, id) -> OrderContract.getAs(mvc, "/orders/" + id, caller, id));
     }
 }

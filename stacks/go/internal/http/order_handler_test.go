@@ -23,21 +23,16 @@ import (
 	"example.com/styletemplate/internal/service"
 )
 
-func TestCreateOrderEndpointIdempotent(t *testing.T) {
-	db, _ := ordertest.Open(t, os.Getenv("STYLE_TEST_DATABASE_URL"))
-	ordertest.Reset(t, db)
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	orderhttp.Register(router,
-		orderhttp.NewOrderHandler(service.NewOrderService(repository.NewOrderRepository(db)), log),
-		orderhttp.NewRegionHandler(service.NewRegionService(repository.NewRegionRepository(db)), log),
-		orderhttp.NewPaymentHandler(service.NewPaymentService(repository.NewPaymentRepository(db)), log))
+// specFile is the API contract the route and role checks read.
+const specFile = "../../../../contracts/api/openapi.yaml"
 
-	ordertest.AssertIdempotentEndpoint(t, "createOrder",
-		func(caller, key string, variant int) ordertest.Response {
-			return ordertest.ServeJSON(router, "/orders", caller, key, ordertest.Body(variant))
-		},
+func TestCreateOrderEndpointIdempotent(t *testing.T) {
+	router, db := newRouter(t)
+	ordertest.Reset(t, db)
+	send := func(caller, key string, variant int) ordertest.Response {
+		return ordertest.ServeJSON(router, "/orders", caller, key, ordertest.Body(variant))
+	}
+	ordertest.AssertIdempotentEndpoint(t, "createOrder", send,
 		func(key string) int {
 			var n int
 			if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM orders WHERE idempotency_key = $1`, key).Scan(&n); err != nil {
@@ -45,18 +40,15 @@ func TestCreateOrderEndpointIdempotent(t *testing.T) {
 			}
 			return n
 		})
+	ordertest.AssertReplayReturnsStored(t, "createOrder", send, func(id, orderStatus string) {
+		if _, err := db.ExecContext(context.Background(), `UPDATE orders SET status = $1 WHERE id = $2`, orderStatus, id); err != nil {
+			t.Fatalf("set status: %v", err)
+		}
+	})
 }
 
 func TestListOrdersEndpointPaging(t *testing.T) {
-	db, _ := ordertest.Open(t, os.Getenv("STYLE_TEST_DATABASE_URL"))
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	orderhttp.Register(router,
-		orderhttp.NewOrderHandler(service.NewOrderService(repository.NewOrderRepository(db)), log),
-		orderhttp.NewRegionHandler(service.NewRegionService(repository.NewRegionRepository(db)), log),
-		orderhttp.NewPaymentHandler(service.NewPaymentService(repository.NewPaymentRepository(db)), log))
-
+	router, db := newRouter(t)
 	ordertest.AssertPageBounds(t, "listOrders", service.MaxPageSize, service.DefaultPageSize,
 		func(n int) { ordertest.SeedOrders(t, db, n) },
 		func(query string) ordertest.PageResponse {
@@ -64,7 +56,8 @@ func TestListOrdersEndpointPaging(t *testing.T) {
 		})
 }
 
-// newRouter builds the router exactly as the service does.
+// newRouter registers every route with Register on a fresh gin engine, over
+// the real services and repositories on the test database.
 func newRouter(t *testing.T) (*gin.Engine, *sql.DB) {
 	db, _ := ordertest.Open(t, os.Getenv("STYLE_TEST_DATABASE_URL"))
 	gin.SetMode(gin.TestMode)
@@ -83,7 +76,7 @@ func TestRouteCoverage(t *testing.T) {
 	for _, r := range router.Routes() {
 		routes = append(routes, ordertest.Route{Method: r.Method, Path: r.Path})
 	}
-	ordertest.AssertRouteCoverage(t, "../../../../contracts/api/openapi.yaml", routes, func(method, path string) int {
+	ordertest.AssertRouteCoverage(t, specFile, routes, func(method, path string) int {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), method, path, nil))
 		return rec.Code
@@ -117,7 +110,7 @@ func TestRoleCoverage(t *testing.T) {
 	for _, r := range router.Routes() {
 		routes = append(routes, ordertest.Route{Method: r.Method, Path: r.Path})
 	}
-	ordertest.AssertRoleCoverage(t, "../../../../contracts/api/openapi.yaml", routes, func(method, path string, roles []string) int {
+	ordertest.AssertRoleCoverage(t, specFile, routes, func(method, path string, roles []string) int {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(context.Background(), method, path, nil)
 		req.Header.Set(orderhttp.CallerHeader, "carol")
@@ -148,14 +141,14 @@ func createInRegion(t *testing.T, db *sql.DB) func(region string) string {
 	return func(region string) string {
 		n++
 		ctx := context.Background()
-		id, err := repository.NewOrderRepository(db).Create(ctx, ordertest.Alice, fmt.Sprintf("region-key-%d", n), "fingerprint", 1)
+		o, err := repository.NewOrderRepository(db).Create(ctx, ordertest.Alice, fmt.Sprintf("region-key-%d", n), "fingerprint", 1)
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		if _, err := db.ExecContext(ctx, `UPDATE orders SET region = $1 WHERE id = $2`, region, id); err != nil {
+		if _, err := db.ExecContext(ctx, `UPDATE orders SET region = $1 WHERE id = $2`, region, o.ID); err != nil {
 			t.Fatalf("set region: %v", err)
 		}
-		return strconv.FormatInt(id, 10)
+		return strconv.FormatInt(o.ID, 10)
 	}
 }
 

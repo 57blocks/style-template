@@ -2,7 +2,7 @@
 // the list of served routes comes from the framework. These tests run
 // assertRouteCoverage and assertRoleCoverage against small Express and Fastify
 // apps, and show both catch a route missing from the spec and a missing role
-// check (BE-017, BE-019). No database is needed.
+// check. No database is needed.
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -18,9 +18,11 @@ import express, {
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 
 import {
+  ALICE,
   assertRoleCoverage,
   assertRouteCoverage,
   collectFastifyRoutes,
+  requestTimeout,
   routesOfExpress,
 } from "./contract.js";
 
@@ -45,16 +47,16 @@ paths:
 `,
 );
 
-const TIMEOUT = { signal: AbortSignal.timeout(5000) };
-const anonymous = (url: string) => async (method: string, p: string) =>
-  (await fetch(`${url}${p}`, { method, ...TIMEOUT })).status;
+const anonymous = (url: string) => async (method: string, routePath: string) =>
+  (await fetch(`${url}${routePath}`, { method, signal: requestTimeout() }))
+    .status;
 const authed =
-  (url: string) => async (method: string, p: string, roles: string[]) =>
+  (url: string) => async (method: string, routePath: string, roles: string[]) =>
     (
-      await fetch(`${url}${p}`, {
+      await fetch(`${url}${routePath}`, {
         method,
-        headers: { "x-user": "alice", "x-roles": roles.join(",") },
-        ...TIMEOUT,
+        headers: { "x-user": ALICE, "x-roles": roles.join(",") },
+        signal: requestTimeout(),
       })
     ).status;
 

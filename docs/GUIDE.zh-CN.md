@@ -160,7 +160,7 @@ BE-020: listRegions with parent=eu as a caller covering [eu-west] returned 200 [
 
 **抑制检查结果。** 尽量避免。确实需要时，抑制注释必须写明规则并给出理由（STY-004）。例如 Go：`//nolint:wrapcheck // STY-004: the repository already says which region.`。不带说明的 `//nolint`、`# noqa` 或 `@SuppressWarnings` 本身就会被报出来。
 
-测试可以放在 `test/`、`tests/` 目录，也可以写成和代码放在一起的 `*.test.ts`、`*-test.ts` 或 `*.spec.ts`；测试规则会作用于这些文件（允许打印输出、`!`、复杂的用例表）。环境变量要在配置模块里读取，配置模块可以命名为 `config.*`、`*.config.*`、`env.*` 或 `*-env.*`；确实没法这样做的地方（比如装饰器参数），在上方写一行 `// STY-007: <理由>`。不要用 `NODE_ENV === "test"` 来判断是否在测试，启动入口里也不行：从 `app.ts` 导出 `createApp({ logger })`，让 `main.ts` 只做"读配置、创建应用、开始监听"这三件事，测试自己创建应用。
+测试可以放在 `test/`、`tests/` 目录，也可以写成和代码放在一起的 `*.test.ts`、`*-test.ts` 或 `*.spec.ts`；测试规则会作用于这些文件（允许打印输出、`!`、复杂的用例表）。环境变量要在配置模块里读取，配置模块可以命名为 `config.*`、`*.config.*`、`env.*` 或 `*-env.*`；确实没法这样做的地方（比如装饰器参数），在上方写一行 `// STY-007: <理由>`。不要用 `NODE_ENV === "test"` 来判断是否在测试，启动入口里也不行：从 `app.ts` 导出 `createApp({ logger, databaseUrl })`，让 `main.ts` 只做"读配置、创建应用、开始监听"这三件事，测试自己创建应用。
 
 不支持绑定参数的 SQL，比如 DDL（`CREATE SUBSCRIPTION … CONNECTION '…'`），或迁移里由常量生成的列定义，要在语句正上方写一行 `// BE-002: <为什么这段文本是安全的>`。理由为空时仍会被报出来。
 
@@ -229,9 +229,9 @@ BE-020: listRegions with parent=eu as a caller covering [eu-west] returned 200 [
 ## 8. 新增定时任务
 
 1. 在 `contracts/deploy/jobs.yaml` 中声明任务：执行计划、`lockId`，以及每个技术栈的单次运行入口（`file`、`run`、`dir`）。
-2. 参照 `expire-idempotency-keys` 在每个技术栈中实现入口：在一个固定的连接上获取 advisory lock，锁被占用时跳过本次运行，并且即使出错也要在同一个连接上释放锁（BE-015）。
+2. 在每个技术栈中实现入口：通过该技术栈的单实例运行 helper（`internal/platform/singleflight`、`app/platform/single_flight.py`、`src/platform/single-flight.ts`、`com.example.platform.SingleFlight`）来做工作。helper 在一个固定的连接上获取 advisory lock，锁被占用时跳过本次运行，并且即使出错也在同一个连接上释放锁（BE-015）。
 3. 用 `assertSingleFlight` helper 测试。
-4. `make check-jobs` 检查声明；`make verify` 会把每个入口实际运行一次。
+4. 入口最后输出一行 `<name> done`。`make check-jobs` 检查声明；`make verify` 会把每个入口实际运行一次，并检查有没有这一行。
 5. 生成 Kubernetes CronJob：
 
    ```bash
@@ -435,7 +435,7 @@ helper 名统一写成 camelCase。Go 中为 `AssertXxx`，Python 中为 `assert
 |---|---|---|---|---|
 | `x-list: true` | 操作 | 查询次数固定、分页的列表 | `assertQueryBudget`、`assertPageBounds`；`limit`（上限 100）和 `after` 参数 | BE-008、BE-016 |
 | `x-max-page-size-reason: <说明>` | 列表操作 | 说明谁需要拉取大页 | 无；允许 `limit` 上限放宽到 10000 | BE-016 |
-| （任意写操作） | post/put/patch/delete | 按 Idempotency-Key 幂等 | `assertIdempotent`、`assertIdempotentEndpoint`、`assertKeyExpiry`；`x-idempotency-ttl` | BE-009..014 |
+| （任意写操作） | post/put/patch/delete | 按 Idempotency-Key 幂等 | `assertIdempotent`、`assertIdempotentEndpoint` | BE-009..013 |
 | `x-idempotency: natural` | put/delete | 按语义可重复执行，不需要 key | `assertNaturallyIdempotent` | BE-023 |
 | `x-idempotency: natural` + `x-natural-key: <字段>` | post | 按请求中的必填字段去重 | `assertNaturalKeyDedup` | BE-023 |
 | `x-idempotency: none` + `x-idempotency-reason: <说明>` | 任意写操作 | 不需要去重（没有副作用，或重复执行无害） | 无；理由需经审核 | BE-009 |
@@ -479,8 +479,7 @@ helper 名统一写成 camelCase。Go 中为 `AssertXxx`，Python 中为 `assert
 | BE-011 | 用同一个 Idempotency-Key 并发重试，只产生一个结果，不报错 |
 | BE-012 | 同一个 Idempotency-Key 搭配不同请求体，返回 422 |
 | BE-013 | 幂等 key 按调用者隔离 |
-| BE-014 | 幂等 key 会过期：spec 里声明 TTL，清理任务只释放已过期的 key |
-| BE-015 | 定时任务有声明、运行频率足够，并且跨实例只会单实例运行 |
+| BE-015 | 定时任务有声明，并且跨实例只会单实例运行 |
 | BE-016 | 列表操作分页：有上限和默认值的 limit，以及游标 |
 | BE-017 | 每个路由都在 spec 中，每个非公开路由都拒绝匿名调用 |
 | BE-018 | 按所有者隔离的操作从不暴露其他调用者的资源 |

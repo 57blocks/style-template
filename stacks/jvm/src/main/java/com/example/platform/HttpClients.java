@@ -5,7 +5,7 @@ import java.time.Duration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
-/** The only way the service builds outbound HTTP clients (BE-003). */
+/** The only way the service builds outbound HTTP clients, so none is built without timeouts. */
 public final class HttpClients {
     private HttpClients() {}
 

@@ -1,29 +1,20 @@
 """Business rules; routers call services, services call repositories."""
 
 import hashlib
-from datetime import timedelta
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.repositories.order_repository import IdempotencyConflictError, OrderRepository
+from app.services.paging import MAX_PAGE_SIZE, InvalidPageError
 
 
 class OrderNotFoundError(Exception):
     pass
 
 
-# How long an Idempotency-Key is honoured: createOrder's x-idempotency-ttl in
-# contracts/api/openapi.yaml (BE-014).
-IDEMPOTENCY_TTL = timedelta(hours=24)
-
-
-# Page sizes of listOrders: limit's default and maximum in contracts/api/openapi.yaml (BE-016).
-DEFAULT_PAGE_SIZE = 20
-MAX_PAGE_SIZE = 100
-
-
-class InvalidPageError(Exception):
-    """limit outside 1..MAX_PAGE_SIZE or a negative cursor."""
+MAX_ORDER_ID = 2**63 - 1
+"""The largest id orders.id (a Postgres bigint) holds; a cursor past it names no
+order, and Postgres would reject it as out of range."""
 
 
 class ItemDTO(BaseModel):
@@ -47,7 +38,7 @@ class OrderPage(BaseModel):
 
 
 class IdempotencyKeyReusedError(Exception):
-    """The idempotency key was already used with a different request (BE-012)."""
+    """The idempotency key was already used with a different request."""
 
 
 class CreateOrder(BaseModel):
@@ -68,7 +59,7 @@ class OrderService:
         self._orders = orders
 
     async def get(self, caller: str, order_id: int) -> OrderDTO:
-        """One of caller's orders (BE-018); another caller's is OrderNotFoundError,
+        """One of caller's orders; another caller's is OrderNotFoundError,
         the same as a missing one, so ids can't be probed."""
         row = await self._orders.find_by_id(caller, order_id)
         if row is None:
@@ -76,23 +67,20 @@ class OrderService:
         return OrderDTO(id=row.id, status=row.status)
 
     async def create(self, caller: str, idempotency_key: str, req: CreateOrder) -> OrderDTO:
-        """Create an order once per caller and idempotency key (BE-009 to BE-013)."""
+        """Create an order once per caller and idempotency key. A retry gets the stored
+        order as it is now; the key with another request is IdempotencyKeyReusedError."""
         try:
-            order_id = await self._orders.create(
+            row = await self._orders.create(
                 caller, idempotency_key, req.fingerprint(), req.customer_id
             )
         except IdempotencyConflictError as e:
             raise IdempotencyKeyReusedError(idempotency_key) from e
-        return OrderDTO(id=order_id, status="new")
-
-    async def expire_idempotency_keys(self) -> int:
-        """The cleanup job (BE-014): run it on a schedule shorter than the TTL."""
-        return await self._orders.expire_idempotency_keys(IDEMPOTENCY_TTL, batch=1000)
+        return OrderDTO(id=row.id, status=row.status)
 
     async def list(self, caller: str, limit: int, after: int) -> OrderPage:
-        """One page of orders (BE-016). The bounds are checked here, not only in
+        """One page of orders. The bounds are checked here, not only in
         the router, so no caller can ask the repository for the whole table."""
-        if not 1 <= limit <= MAX_PAGE_SIZE or after < 0:
+        if not 1 <= limit <= MAX_PAGE_SIZE or not 0 <= after <= MAX_ORDER_ID:
             raise InvalidPageError
         rows = await self._orders.list_with_items(caller, limit, after)
         items = [
@@ -107,14 +95,14 @@ class OrderService:
 
     async def get_any(self, order_id: int) -> OrderDTO:
         """Any caller's order, for support staff. Not owner-scoped, so its route
-        requires the admin role (BE-019)."""
+        requires the admin role."""
         row = await self._orders.find_any_by_id(order_id)
         if row is None:
             raise OrderNotFoundError(order_id)
         return OrderDTO(id=row.id, status=row.status)
 
     async def get_in_region(self, regions: list[str], order_id: int) -> OrderDTO:
-        """An order of a region the agent covers, or of a sub-region of one (BE-020).
+        """An order of a region the agent covers, or of a sub-region of one.
         A caller without regions sees nothing; an order out of scope is
         OrderNotFoundError, like a missing one."""
         if not regions:

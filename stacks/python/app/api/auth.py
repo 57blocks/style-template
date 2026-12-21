@@ -1,4 +1,4 @@
-"""Authentication for the API (BE-017)."""
+"""Authentication and roles for the API, applied as router dependencies."""
 
 from collections.abc import Awaitable, Callable
 from typing import Annotated
@@ -24,8 +24,8 @@ ROLE_ADMIN = "admin"
 
 
 def require_role(role: str) -> Callable[..., Awaitable[None]]:
-    """A dependency refusing an authenticated caller without role with 403
-    (BE-019). Put it after require_caller; the spec lists the role in x-roles.
+    """A dependency refusing an authenticated caller without role with 403. Put it
+    after require_caller; the spec lists the role in x-roles.
     X-User-Roles (comma-separated) stands in for the roles of a real auth scheme."""
 
     async def check(

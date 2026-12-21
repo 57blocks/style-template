@@ -212,8 +212,8 @@ complex case tables are fine). Read the environment in the config module,
 named `config.*`, `*.config.*`, `env.*` or `*-env.*`; where you can't (a
 decorator argument), write `// STY-007: <reason>` above it. Don't branch on
 `NODE_ENV === "test"`, in the entrypoint or anywhere else: export
-`createApp({ logger })` from `app.ts`, keep `main.ts` to "load config, create,
-listen", and let tests build the app themselves.
+`createApp({ logger, databaseUrl })` from `app.ts`, keep `main.ts` to "load
+config, create, listen", and let tests build the app themselves.
 
 SQL that cannot take bind parameters, such as DDL (`CREATE SUBSCRIPTION …
 CONNECTION '…'`) or a column list a migration builds from constants, gets
@@ -325,13 +325,16 @@ with a query builder, such as Kysely in TypeScript:
 
 1. Declare the job in `contracts/deploy/jobs.yaml`: schedule, `lockId`, and a
    run-once entrypoint per stack (`file`, `run`, `dir`).
-2. Implement the entrypoint in each stack, modelled on
-   `expire-idempotency-keys`. It takes its advisory lock on one pinned
-   connection, skips if the lock is taken, and unlocks on that connection even
-   on error (BE-015).
+2. Implement the entrypoint in each stack. It does its work through the
+   stack's single-flight helper (`internal/platform/singleflight`,
+   `app/platform/single_flight.py`, `src/platform/single-flight.ts`,
+   `com.example.platform.SingleFlight`), which takes the advisory lock on one
+   pinned connection, skips if the lock is taken, and unlocks on that
+   connection even on error (BE-015).
 3. Test it with the `assertSingleFlight` helper.
-4. `make check-jobs` checks the declaration, and `make verify` runs every
-   entrypoint once.
+4. End the entrypoint by printing `<name> done`. `make check-jobs` checks the
+   declaration, and `make verify` runs every entrypoint once and looks for
+   that line.
 5. Render Kubernetes CronJobs with:
 
    ```bash
@@ -665,7 +668,7 @@ Helper names are given in camelCase. Go uses `AssertXxx`, Python
 |---|---|---|---|---|
 | `x-list: true` | operation | A list with a fixed query budget, paged | `assertQueryBudget`, `assertPageBounds`; `limit` (max 100) and `after` parameters | BE-008, BE-016 |
 | `x-max-page-size-reason: <text>` | list operation | Who pages through a large page | none; lets `limit` go up to 10,000 | BE-016 |
-| (any write) | post/put/patch/delete | Idempotent per Idempotency-Key | `assertIdempotent`, `assertIdempotentEndpoint`, `assertKeyExpiry`; `x-idempotency-ttl` | BE-009..014 |
+| (any write) | post/put/patch/delete | Idempotent per Idempotency-Key | `assertIdempotent`, `assertIdempotentEndpoint` | BE-009..013 |
 | `x-idempotency: natural` | put/delete | Repeatable by its semantics, no key | `assertNaturallyIdempotent` | BE-023 |
 | `x-idempotency: natural` + `x-natural-key: <field>` | post | Deduplicated on a required request field | `assertNaturalKeyDedup` | BE-023 |
 | `x-idempotency: none` + `x-idempotency-reason: <text>` | any write | Needs no deduplication (no side effects, or a harmless repeat) | none; the reason is reviewed | BE-009 |
@@ -709,8 +712,7 @@ Helper names are given in camelCase. Go uses `AssertXxx`, Python
 | BE-011 | Concurrent retries with one Idempotency-Key create one result, no errors |
 | BE-012 | A reused Idempotency-Key with a different request body gets 422 |
 | BE-013 | Idempotency keys are scoped to the caller |
-| BE-014 | Idempotency keys expire: a TTL in the spec and a cleanup job that releases only expired keys |
-| BE-015 | Scheduled jobs are declared, run often enough, and single-flight across instances |
+| BE-015 | Scheduled jobs are declared and single-flight across instances |
 | BE-016 | List operations are paged: a bounded limit with a default, and a cursor |
 | BE-017 | Every route is in the spec, and every non-public route rejects anonymous callers |
 | BE-018 | Owner-scoped operations never expose another caller's resources |

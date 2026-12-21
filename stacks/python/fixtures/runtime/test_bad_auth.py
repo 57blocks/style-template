@@ -77,9 +77,9 @@ async def test_bad_get_order_ignores_owner(db: tuple[AsyncSession, QueryCounter]
 
         async def create(caller: str) -> str:
             async with maker() as s:
-                new_id = await OrderRepository(s).create(caller, f"owner-key-{caller}", "fp", 1)
+                order = await OrderRepository(s).create(caller, f"owner-key-{caller}", "fp", 1)
                 await s.commit()
-            return str(new_id)
+            return str(order.id)
 
         async def get_one(caller: str, id_: str) -> tuple[int, bool]:
             resp = await client.get(f"/orders/{id_}", headers={"X-User-Id": caller})

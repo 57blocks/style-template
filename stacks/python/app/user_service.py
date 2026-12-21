@@ -3,8 +3,6 @@
 import logging
 from typing import Protocol
 
-from app.config import Settings
-
 log = logging.getLogger(__name__)
 
 
@@ -13,9 +11,8 @@ class UserStore(Protocol):
 
 
 class UserService:
-    def __init__(self, store: UserStore, settings: Settings) -> None:
+    def __init__(self, store: UserStore) -> None:
         self._store = store
-        self._settings = settings
 
     # TODO(USR-42): validate name length against the product spec.
     def create_user(self, name: str) -> None:

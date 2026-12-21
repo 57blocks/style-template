@@ -6,7 +6,7 @@ from app.api import admin, orders, payments, regions, support
 
 
 def create_app() -> FastAPI:
-    # No /docs or /openapi.json: every served route must be in contracts/api/openapi.yaml (BE-017).
+    # No /docs or /openapi.json: every served route must be in contracts/api/openapi.yaml.
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(orders.router)
     app.include_router(admin.router)

@@ -1,7 +1,7 @@
 id: STY-007-ts
 language: TypeScript
 severity: error
-message: "STY-007: read environment variables only in the config module. Add a field there and pass the value in. Example: src/config.ts → loadConfig. To tell tests apart, don't read NODE_ENV: split createApp (src/app.ts) from the entrypoint (src/main.ts), let the caller pass the logger, and have tests build the app instead of importing main."
+message: "STY-007: read environment variables only in the config module. Add a field there and pass the value in. Example: src/config.ts → loadConfig. To tell tests apart, don't read NODE_ENV: split createApp (src/app.ts) from the entrypoint (src/main.ts), let the caller pass the logger and the config values it needs, and have tests build the app instead of importing main."
 rule:
   any:
     - pattern: process.env.$KEY

@@ -1,9 +1,11 @@
 package com.example.region.service;
 
-import com.example.order.service.OrderService;
-import com.example.order.service.OrderService.InvalidPageException;
+import com.example.platform.Paging;
+import com.example.platform.Paging.InvalidListQueryException;
 import com.example.region.repository.RegionRepository;
 import com.example.region.repository.RegionRepository.Region;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -14,9 +16,9 @@ import org.springframework.stereotype.Service;
 /**
  * Region management for region admins. A region admin covering regions R may write only strictly
  * below R: the target and any new parent must lie in the subtree of R, and the regions in R are
- * read-only to them (BE-022). Writes keep the tree a tree: no region may become its own ancestor,
- * and a region with sub-regions or orders can't be deleted (BE-021). Each write checks and changes
- * the tree inside one tree lock, so concurrent writes can't combine into a broken tree (BE-024).
+ * read-only to them. Writes keep the tree a tree: no region may become its own ancestor, and a
+ * region with sub-regions or orders can't be deleted. Each write checks and changes the tree inside
+ * one tree lock, so concurrent writes can't combine into a broken tree.
  */
 @Service
 public class RegionService {
@@ -25,12 +27,21 @@ public class RegionService {
 
     private static final Pattern REGION_CODE = Pattern.compile("^[a-z][a-z0-9-]{1,30}$");
 
+    /** The orders listRegions offers (contracts/api/openapi.yaml). */
+    private static final List<String> REGION_SORTS = List.of("code", "-code", "parent", "-parent");
+
+    /** The deepest depth filter listRegions accepts (contracts/api/openapi.yaml). */
+    public static final int MAX_REGION_DEPTH = 10;
+
+    /** The longest keyword listRegions accepts (contracts/api/openapi.yaml). */
+    public static final int MAX_SEARCH_LENGTH = 30;
+
     /** Outside the caller's scope, or doesn't exist: one error, so scope can't be probed. */
     public static final class RegionNotFoundException extends RuntimeException {
         private static final long serialVersionUID = 1L;
     }
 
-    /** The write would break the tree (BE-021). */
+    /** The write would break the tree. */
     public static final class RegionConflictException extends RuntimeException {
         private static final long serialVersionUID = 1L;
     }
@@ -40,98 +51,95 @@ public class RegionService {
         private static final long serialVersionUID = 1L;
     }
 
+    /** A region as the API returns it; parent is null for a top-level region. */
+    public record RegionDto(String code, String parent) {}
+
+    /** One page of regions; nextAfter is the opaque cursor of the next page, null on the last. */
+    public record RegionPage(List<RegionDto> items, String nextAfter) {}
+
+    /**
+     * One page request. limit is the page size; after is null or the previous page's nextAfter,
+     * issued for the same sort; parent (only its direct sub-regions) and depth (only regions at most
+     * that many levels below a covered one) are null or set, never both; sort is null (code order) or
+     * one of code, -code, parent, -parent; search is null or a keyword the codes must contain.
+     */
+    public record ListQuery(int limit, String after, String parent, Integer depth, String sort, String search) {}
+
     private final RegionRepository regions;
 
     public RegionService(RegionRepository regions) {
         this.regions = regions;
     }
 
-    /** One page of regions; nextAfter (a code) is null on the last page. */
-    public record RegionPage(List<Region> items, String nextAfter) {}
-
     /**
-     * A page of the caller's subtree ordered by code (BE-016, BE-020): the covered regions and
-     * everything below them; nothing for a caller covering no region. after is null or the previous
-     * page's last code.
+     * A page of the caller's subtree in code order: the covered regions and everything below them;
+     * nothing for a caller covering no region. after is null or the previous page's nextAfter.
      */
     public RegionPage list(List<String> covered, int limit, String after) {
         return list(covered, new ListQuery(limit, after, null, null, null, null));
     }
 
-    /** The deepest depth filter listRegions accepts (contracts/api/openapi.yaml). */
-    public static final int MAX_REGION_DEPTH = 10;
-
-    /**
-     * One page request: limit, the previous page's last code (or null), and optional filters: parent
-     * (its direct sub-regions) or depth (levels below a covered region), not both.
-     */
-    public record ListQuery(int limit, String after, String parent, Integer depth, String sort, String search) {}
-
-    /**
-     * With q.parent(), only its direct sub-regions within the caller's subtree; with q.depth(), only
-     * the regions at most that many levels below a covered one (BE-020).
-     */
-    public RegionPage list(List<String> covered, ListQuery q) {
-        RegionRepository.Filter f = toFilter(q);
-        if (f == null) {
-            throw new InvalidPageException();
-        }
+    /** A page of the caller's subtree, narrowed by the query's filters and in its order. */
+    public RegionPage list(List<String> covered, ListQuery query) {
+        RegionRepository.Filter filter = toFilter(query);
         if (covered.isEmpty()) {
             return new RegionPage(List.of(), null);
         }
-        List<Region> items = regions.listSubtree(covered, f);
-        if (items.size() < q.limit()) {
+        List<Region> rows = regions.listSubtree(covered, filter);
+        List<RegionDto> items = rows.stream()
+                .map(row -> new RegionDto(row.code(), row.parent()))
+                .toList();
+        if (rows.size() < query.limit()) {
             return new RegionPage(items, null);
         }
-        Region last = items.getLast();
+        Region last = rows.getLast();
         return new RegionPage(
-                items, encodeCursor(f.sort(), Objects.requireNonNullElse(last.parent(), ""), last.code()));
+                items, encodeCursor(filter.sort(), Objects.requireNonNullElse(last.parent(), ""), last.code()));
     }
-
-    /** The orders listRegions offers (contracts/api/openapi.yaml). */
-    private static final List<String> REGION_SORTS = List.of("code", "-code", "parent", "-parent");
 
     /**
-     * Checks q and turns it into the repository's filter, or null: a limit within 1..MAX_PAGE_SIZE;
-     * a parent that is null or a region code; a depth that is null or within 0..MAX_REGION_DEPTH, and
-     * not with a parent; a known sort (default code); and a cursor that is null or one this sort issued.
+     * Checks query and turns it into the repository's filter, or throws InvalidListQueryException: a
+     * limit within 1..MAX_PAGE_SIZE; valid filters; a known sort (default code); and a cursor that is
+     * null or one this sort issued.
      */
-    private static RegionRepository.Filter toFilter(ListQuery q) {
-        String sort = Objects.requireNonNullElse(q.sort(), "code");
-        boolean ok = q.limit() >= 1 && q.limit() <= OrderService.MAX_PAGE_SIZE && hasValidFilters(q);
-        String[] cursor = q.after() == null ? new String[] {"", ""} : decodeCursor(q.after(), sort);
-        if (!ok || !REGION_SORTS.contains(sort) || cursor == null) {
-            return null;
+    private static RegionRepository.Filter toFilter(ListQuery query) {
+        String sort = Objects.requireNonNullElse(query.sort(), "code");
+        boolean valid = query.limit() >= 1
+                && query.limit() <= Paging.MAX_PAGE_SIZE
+                && hasValidFilters(query)
+                && REGION_SORTS.contains(sort);
+        String[] cursor = query.after() == null ? new String[] {"", ""} : decodeCursor(query.after(), sort);
+        if (!valid || cursor == null) {
+            throw new InvalidListQueryException();
         }
         return new RegionRepository.Filter(
-                Objects.requireNonNullElse(q.parent(), ""),
+                Objects.requireNonNullElse(query.parent(), ""),
                 cursor[1],
-                q.limit(),
-                Objects.requireNonNullElse(q.depth(), -1),
+                query.limit(),
+                query.depth(),
                 sort,
                 cursor[0],
-                Objects.requireNonNullElse(q.search(), ""));
+                Objects.requireNonNullElse(query.search(), ""));
     }
 
-    /** The longest keyword listRegions accepts (contracts/api/openapi.yaml). */
-    public static final int MAX_SEARCH_LENGTH = 30;
-
-    /** parent null or a code; depth valid; a search of at most MAX_SEARCH_LENGTH characters. */
-    private static boolean hasValidFilters(ListQuery q) {
-        boolean searchOk =
-                q.search() == null || q.search().codePointCount(0, q.search().length()) <= MAX_SEARCH_LENGTH;
-        return searchOk && isCodeOrNull(q.parent()) && isValidDepth(q);
+    /** parent null or a code; depth valid; a search of 1 to MAX_SEARCH_LENGTH characters if given. */
+    private static boolean hasValidFilters(ListQuery query) {
+        String search = query.search();
+        boolean searchValid =
+                search == null || (!search.isEmpty() && search.codePointCount(0, search.length()) <= MAX_SEARCH_LENGTH);
+        return searchValid && isCodeOrNull(query.parent()) && isValidDepth(query);
     }
 
-    private static boolean isValidDepth(ListQuery q) {
-        return q.depth() == null || (q.depth() >= 0 && q.depth() <= MAX_REGION_DEPTH && q.parent() == null);
+    private static boolean isValidDepth(ListQuery query) {
+        Integer depth = query.depth();
+        return depth == null || (depth >= 0 && depth <= MAX_REGION_DEPTH && query.parent() == null);
     }
 
     /** The opaque cursor after the row (parent, code) in sort. */
     private static String encodeCursor(String sort, String parent, String code) {
-        return java.util.Base64.getUrlEncoder()
+        return Base64.getUrlEncoder()
                 .withoutPadding()
-                .encodeToString((sort + "|" + parent + "|" + code).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                .encodeToString((sort + "|" + parent + "|" + code).getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -141,7 +149,7 @@ public class RegionService {
     private static String[] decodeCursor(String cursor, String sort) {
         String raw;
         try {
-            raw = new String(java.util.Base64.getUrlDecoder().decode(cursor), java.nio.charset.StandardCharsets.UTF_8);
+            raw = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -154,8 +162,8 @@ public class RegionService {
         return parts[1].isEmpty() || REGION_CODE.matcher(parts[1]).matches() ? new String[] {parts[1], parts[2]} : null;
     }
 
-    private static boolean isCodeOrNull(String v) {
-        return v == null || REGION_CODE.matcher(v).matches();
+    private static boolean isCodeOrNull(String value) {
+        return value == null || REGION_CODE.matcher(value).matches();
     }
 
     /** The part of the caller's subtree they may change: everything below the covered regions. */
@@ -166,9 +174,9 @@ public class RegionService {
     }
 
     /**
-     * Creates code as a top-level region, for a region-root-admin; true if created (BE-021, BE-023,
-     * BE-024). A repeat is a no-op; a code that exists under a parent is a conflict, never moved to
-     * the top (moves are put's).
+     * Creates code as a top-level region, for a region-root-admin; true if created. A repeat is a
+     * no-op; a code that exists under a parent is a conflict, never moved to the top (moves are
+     * put's).
      */
     public boolean putRoot(String code) {
         if (code == null || !REGION_CODE.matcher(code).matches()) {
@@ -187,7 +195,7 @@ public class RegionService {
         });
     }
 
-    /** Creates code under parent or moves it there; true if created (BE-021..024). */
+    /** Creates code under parent or moves it there; true if created. */
     public boolean put(List<String> covered, String code, String parent) {
         validate(code, parent);
         return regions.inTreeLock(() -> {
@@ -219,7 +227,7 @@ public class RegionService {
         }
     }
 
-    /** Deletes an empty region strictly below the caller's regions (BE-021, BE-022, BE-024). */
+    /** Deletes an empty region strictly below the caller's regions. */
     public void delete(List<String> covered, String code) {
         regions.inTreeLock(() -> {
             if (!writable(regions.subtree(covered), covered).contains(code)) {
@@ -231,9 +239,8 @@ public class RegionService {
     }
 
     /**
-     * Deletes an empty top-level region, for a region-root-admin (BE-021, BE-023, BE-024). A code
-     * that isn't a top-level region is not found here: sub-regions are delete's, inside a region
-     * admin's scope.
+     * Deletes an empty top-level region, for a region-root-admin. A code that isn't a top-level
+     * region is not found here: sub-regions are delete's, inside a region admin's scope.
      */
     public void deleteRoot(String code) {
         regions.inTreeLock(() -> {

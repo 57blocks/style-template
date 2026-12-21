@@ -10,17 +10,17 @@ import { Test } from "@nestjs/testing";
 import { Pool } from "pg";
 
 import { CallerGuard, CallerRegions, ROLE_SUPPORT, Roles } from "../../src/auth/caller.guard.js";
-import { REGION_SCOPE_SQL } from "../../src/orders/orders.repository.js";
+import { REGION_SCOPE_SQL } from "../../src/regions/regions.repository.js";
 import { assertRowScoped, countingPool, createInRegion, reset, supportProbe } from "../../test/contract.js";
 
 const { pool } = countingPool();
 after(() => pool.end());
 
-const IN_SCOPE = `${REGION_SCOPE_SQL} SELECT id FROM orders WHERE id = $1 AND region IN (SELECT code FROM scope)`;
-const ANY = "SELECT id FROM orders WHERE id = $1 AND $2::text[] IS NOT DISTINCT FROM $2::text[]";
-const EXACT = "SELECT id FROM orders WHERE id = $1 AND region = ANY($2::text[])";
+const IN_SCOPE = `${REGION_SCOPE_SQL} SELECT id FROM orders WHERE id = $2 AND region IN (SELECT code FROM scope)`;
+const ANY = "SELECT id FROM orders WHERE id = $2 AND $1::text[] IS NOT DISTINCT FROM $1::text[]";
+const EXACT = "SELECT id FROM orders WHERE id = $2 AND region = ANY($1::text[])";
 const UPWARDS =
-  "WITH RECURSIVE scope(code) AS (SELECT code FROM regions WHERE code = ANY($2::text[]) UNION SELECT r.parent FROM regions r JOIN scope s ON r.code = s.code WHERE r.parent IS NOT NULL) SELECT id FROM orders WHERE id = $1 AND region IN (SELECT code FROM scope)";
+  "WITH RECURSIVE scope(code) AS (SELECT code FROM regions WHERE code = ANY($1::text[]) UNION SELECT r.parent FROM regions r JOIN scope s ON r.code = s.code WHERE r.parent IS NOT NULL) SELECT id FROM orders WHERE id = $2 AND region IN (SELECT code FROM scope)";
 
 // Each variant picks the SQL and the regions it passes, from the caller's regions.
 const VARIANTS: Record<string, (r: string[]) => [string, string[]]> = {
@@ -40,7 +40,7 @@ function controller(pick: (r: string[]) => [string, string[]]): new (...args: ne
     @Get("orders/:id")
     async get(@CallerRegions() regions: string[], @Param("id", ParseIntPipe) id: number): Promise<unknown> {
       const [sql, used] = pick(regions);
-      const row = (await this.db.query<{ id: string }>(sql, [id, used])).rows[0];
+      const row = (await this.db.query<{ id: string }>(sql, [used, id])).rows[0];
       if (!row) throw new NotFoundException();
       return { id: Number(row.id), status: "new" };
     }

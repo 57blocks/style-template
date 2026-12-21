@@ -1,4 +1,4 @@
-// POST /payments: the payment processor reports a payment (BE-019, BE-023).
+// POST /payments: the payment processor reports a payment.
 import {
   BadRequestException,
   Body,
@@ -11,10 +11,10 @@ import {
 } from "@nestjs/common";
 
 import { Roles } from "../auth/caller.guard.js";
-import type { Payment } from "./payments.repository.js";
 import {
   InvalidPaymentError,
   PaymentConflictError,
+  type PaymentDto,
   PaymentOrderNotFoundError,
   PaymentsService,
   type RecordPayment,
@@ -27,13 +27,13 @@ export const ROLE_PAYMENT_PROCESSOR = "payment-processor";
 export class PaymentsController {
   constructor(private readonly payments: PaymentsService) {}
 
-  // 201 recorded, 200 the same report again (BE-023), 404 no such order, 409
-  // the ref recorded with another order or amount.
+  // 201 recorded, 200 the same report again, 404 no such order, 409 the ref
+  // recorded with another order or amount.
   @Post()
   async record(
     @Body() body: unknown,
     @Res({ passthrough: true }) res: { status(code: number): unknown },
-  ): Promise<Payment> {
+  ): Promise<PaymentDto> {
     try {
       const { payment, created } = await this.payments.record(
         parseRecordPayment(body),
@@ -55,12 +55,13 @@ export class PaymentsController {
 }
 
 function parseRecordPayment(body: unknown): RecordPayment {
-  const b = (body ?? {}) as Partial<Record<keyof RecordPayment, unknown>>;
+  const fields = (body ?? {}) as Partial<Record<keyof RecordPayment, unknown>>;
+  const { paymentRef, orderId, amount } = fields;
   if (
-    typeof b.paymentRef !== "string" ||
-    typeof b.orderId !== "number" ||
-    typeof b.amount !== "number"
+    typeof paymentRef !== "string" ||
+    typeof orderId !== "number" ||
+    typeof amount !== "number"
   )
     throw new InvalidPaymentError();
-  return { paymentRef: b.paymentRef, orderId: b.orderId, amount: b.amount };
+  return { paymentRef, orderId, amount };
 }

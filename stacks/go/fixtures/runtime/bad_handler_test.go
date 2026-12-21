@@ -27,12 +27,12 @@ func TestBadCreateOrderEndpoint(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.POST("/orders", func(c *gin.Context) {
-		id, err := repo.Create(c.Request.Context(), c.GetHeader("X-User-Id"), fmt.Sprintf("generated-%d", requestSeq.Add(1)), "fingerprint", 1)
+		o, err := repo.Create(c.Request.Context(), c.GetHeader("X-User-Id"), fmt.Sprintf("generated-%d", requestSeq.Add(1)), "fingerprint", 1)
 		if err != nil {
 			c.Status(http.StatusInternalServerError)
 			return
 		}
-		c.JSON(http.StatusCreated, gin.H{"id": id})
+		c.JSON(http.StatusCreated, gin.H{"id": o.ID, "status": o.Status})
 	})
 	ordertest.AssertIdempotentEndpoint(t, "createOrder",
 		func(caller, key string, variant int) ordertest.Response {

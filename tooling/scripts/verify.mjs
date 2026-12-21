@@ -14,7 +14,7 @@
 // BE-026 (the tests lock) is proven by its exact findings on
 // contracts/tests/fixtures: one removed and one skipped test per stack's report.
 //
-// BE-008 to BE-014 are runtime rules. They are proven per stack by running the
+// The runtime rules (RUNTIME_IDS) are proven per stack by running the
 // contract tests twice against a real Postgres (tooling/scripts/db.sh): the golden
 // repository must pass, and a deliberately broken one (fixtures/runtime) must
 // fail with an assertion that names each rule. contracts/api/openapi.yaml must also have
@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 import { formatGrouped, formatLines } from "./lib/format.mjs";
+import { loadProject } from "./lib/project.mjs";
 import { expectations, LANG_OF, walk } from "./lib/rules-data.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -509,14 +510,15 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   mk("svc/migrations/audit/0001_audit.sql", "SELECT 1;\n");
   const mine = { "BE-016": { level: "warn", reason: "Our decision.", until: "2999-01-01" } };
   writeFileSync(path.join(old, ".style/levels.json"), JSON.stringify(mine));
-  // An older project.json: one spec and its tests, which upgrade turns into apis.
+  // An older project.json: one spec and its tests, which upgrade turns into
+  // apis, and jobsCode, which it drops.
   const olderProject = readJson(path.join(old, ".style/project.json"));
   delete olderProject.apis;
-  writeFileSync(path.join(old, ".style/project.json"), JSON.stringify({ ...olderProject, spec: "openapi.json", tests: { ts: "svc/test" } }));
+  writeFileSync(path.join(old, ".style/project.json"), JSON.stringify({ ...olderProject, spec: "openapi.json", tests: { ts: "svc/test" }, jobsCode: [] }));
   const r3 = init(old, ["--upgrade"]);
   const p3 = readJson(path.join(old, ".style/project.json"));
   if (r3.status !== 0) problems.push(`init --upgrade: exited ${String(r3.status)}: ${r3.stderr.trim()}`);
-  if (JSON.stringify(p3?.apis) !== '[{"spec":"openapi.json","tests":{"ts":"svc/test"}}]' || "spec" in (p3 ?? {}) || "tests" in (p3 ?? {}))
+  if (JSON.stringify(p3?.apis) !== '[{"spec":"openapi.json","tests":{"ts":"svc/test"}}]' || ["spec", "tests", "jobsCode"].some((f) => f in (p3 ?? {})))
     problems.push(`init --upgrade: an older spec and tests became ${JSON.stringify({ apis: p3?.apis, spec: p3?.spec, tests: p3?.tests })}, want apis`);
   if (JSON.stringify(p3?.migrations) !== '["svc/migrations","svc/migrations/audit"]') problems.push(`init --upgrade: migrations are ${JSON.stringify(p3?.migrations)}`);
   if (existsSync(path.join(old, ".style/locks"))) problems.push("init --upgrade: locked a new migrations directory in a project that doesn't lock yet");
@@ -699,14 +701,16 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
 }
 
 // 3. every mapped rule has a proof in every language it claims
-// ---------- runtime rules (BE-008, BE-009) ----------
-const RUNTIME_IDS = ["BE-008", "BE-009", "BE-010", "BE-011", "BE-012", "BE-013", "BE-014", "BE-015", "BE-016", "BE-017", "BE-018", "BE-019", "BE-020", "BE-021", "BE-022", "BE-023", "BE-024", "BE-025"];
-// Golden tests per stack: list budget, repository idempotency, key expiry,
-// endpoint (BE-010 to BE-013 inside), job single-flight, list paging, route
+// ---------- runtime rules ----------
+const RUNTIME_IDS = ["BE-008", "BE-009", "BE-010", "BE-011", "BE-012", "BE-013", "BE-015", "BE-016", "BE-017", "BE-018", "BE-019", "BE-020", "BE-021", "BE-022", "BE-023", "BE-024", "BE-025"];
+// Golden tests per stack: list budget, repository idempotency, endpoint
+// (BE-010 to BE-013 inside), single-flight job runs, list paging, route
 // coverage, owner scope, role coverage, row scope, and the three region
 // contracts (tree integrity, scoped writes, natural idempotency).
 const GOLDEN_MIN_TESTS = 18;
 const DB_URL = "postgres://postgres:postgres@localhost:55432/postgres";
+// The same database as the JVM sees it, from inside the Docker network.
+const JDBC_URL = "jdbc:postgresql://styletemplate-pg:5432/postgres?user=postgres&password=postgres";
 // Each stack's golden run must pass with at least `min` tests; its broken run
 // must fail, and `failed` extracts the rule ids from real assertion failures
 // (not from echoed source lines, which pytest prints and which also contain the ids).
@@ -757,7 +761,7 @@ function tsBuildThen(dir) {
 }
 function gradleTest(extra) {
   const cwd = path.join(ROOT, "stacks/jvm");
-  const r = run("docker", ["run", "--rm", "--network", "styletemplate-net", "-e", "STYLE_TEST_JDBC_URL=jdbc:postgresql://styletemplate-pg:5432/postgres",
+  const r = run("docker", ["run", "--rm", "--network", "styletemplate-net", "-e", `STYLE_TEST_JDBC_URL=${JDBC_URL}`,
     "-v", `${ROOT}:/w`, "-v", "styletemplate-gradle:/home/gradle/.gradle", "-w", "/w/stacks/jvm", PINS["gradle-image"], "gradle", "--no-daemon", "-q", ...extra, "cleanTest", "test"]);
   const dir = path.join(cwd, "build/test-results/test");
   const xml = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".xml")).map((f) => readFileSync(path.join(dir, f), "utf8")).join("\n") : "";
@@ -786,18 +790,17 @@ if (!skipRuntime) {
   }
 }
 
-// Every job entrypoint in contracts/deploy/jobs.yaml must run against the test database:
-// the scheduler will run exactly these commands.
+// Every job entrypoint in the jobs files project.json lists must run against the
+// test database: the scheduler will run exactly these commands.
 if (!skipRuntime && !problems.some((p) => p.startsWith("runtime: could not start"))) {
-  const { parse } = await import("yaml");
-  const { jobs } = parse(readFileSync(path.join(ROOT, "contracts/deploy/jobs.yaml"), "utf8"));
+  const jobs = loadProject().jobs.flatMap((f) => parse(readFileSync(path.join(ROOT, f), "utf8")).jobs ?? []);
   for (const job of jobs) {
     for (const [stack, entry] of Object.entries(job.entrypoints)) {
       if (skipJvm && stack === "java") continue;
       let r;
       if (stack === "java") {
         r = run("docker", ["run", "--rm", "--network", "styletemplate-net",
-          "-e", "DATABASE_URL=jdbc:postgresql://styletemplate-pg:5432/postgres?user=postgres&password=postgres",
+          "-e", `DATABASE_URL=${JDBC_URL}`,
           "-v", `${ROOT}:/w`, "-v", "styletemplate-gradle:/home/gradle/.gradle", "-w", "/w/stacks/jvm", PINS["gradle-image"],
           "sh", "-c", entry.run]);
       } else {

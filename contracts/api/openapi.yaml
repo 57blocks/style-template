@@ -44,9 +44,6 @@ paths:
     post:
       operationId: createOrder
       x-roles: []
-      # How long an Idempotency-Key is honoured (ISO 8601). Keys are scoped to
-      # the caller (BE-013); a cleanup job releases them after this (BE-014).
-      x-idempotency-ttl: PT24H
       parameters:
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
       requestBody:

@@ -1,5 +1,5 @@
 {
-  "$comment": "Where this project keeps what the rule tooling checks. Written by tooling/scripts/init.mjs; edit when the layout changes. stacks: the stacks present (go, python, ts, jvm). sources: each stack's code for ast-grep. testReports: where each stack's test run leaves its report (JUnit XML file or directory, or a go test -json file), which BE-026 compares with the tests lock. apis: one entry per API (a project of several services has several), its spec and the directory of its contract tests per stack, which the spec lint reads ({} while it has none: the spec alone is checked). migrations, jobs: null when the project has none. jobsCode: where job modules live (BE-015). layers (optional): where a layer lives, for rules scoped to it; layers.handlers lists the handler files BE-001 and BE-005 check, when they are not Nest controllers or routes/, handlers/, controllers/ directories or *.routes.ts, *.router.ts, *.handler.ts files. template: true only in the template itself, whose `make verify` needs every stack.",
+  "$comment": "Where this project keeps what the rule tooling checks. Written by tooling/scripts/init.mjs; edit when the layout changes. stacks: the stacks present (go, python, ts, jvm). sources: each stack's code for ast-grep. testReports: where each stack's test run leaves its report (JUnit XML file or directory, or a go test -json file), which BE-026 compares with the tests lock. apis: one entry per API (a project of several services has several), its spec and the directory of its contract tests per stack, which the spec lint reads ({} while it has none: the spec alone is checked). migrations: a directory or a list, null when the project has none. jobs: the jobs file, or a list of them (one per service), null when the project has none. layers (optional): where a layer lives, for rules scoped to it; layers.handlers lists the handler files BE-001 and BE-005 check, when they are not Nest controllers or routes/, handlers/, controllers/ directories or *.routes.ts, *.router.ts, *.handler.ts files. template: true only in the template itself, whose `make verify` needs every stack.",
   "template": true,
   "stacks": [
     "go",
@@ -31,11 +31,5 @@
     }
   ],
   "migrations": "contracts/db/migrations",
-  "jobs": "contracts/deploy/jobs.yaml",
-  "jobsCode": [
-    "stacks/go/internal/jobs",
-    "stacks/python/app/jobs",
-    "stacks/ts/src/jobs",
-    "stacks/jvm/src/main/java/com/example/jobs"
-  ]
+  "jobs": "contracts/deploy/jobs.yaml"
 }

@@ -39,7 +39,7 @@ class BadRolesTest {
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new OrderController(service), new NoRoleAdminController(service))
                 .addInterceptors(WebConfig.interceptors())
                 .build();
-        OrderContract.assertRoleCoverage("../../contracts/api/openapi.yaml",
+        OrderContract.assertRoleCoverage(OrderContract.SPEC_FILE,
                 OrderContract.routesOf(OrderController.class, NoRoleAdminController.class),
                 (method, path, roles) -> OrderContract.authedAs(mvc, method, path, roles));
     }

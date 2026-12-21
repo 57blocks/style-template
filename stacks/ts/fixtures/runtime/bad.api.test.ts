@@ -23,7 +23,7 @@ class BadOrdersController {
   @HttpCode(201)
   async create(): Promise<{ id: number }> {
     seq++;
-    return { id: await this.repo.create("alice", `generated-${String(seq)}`, "fingerprint", 1) };
+    return { id: (await this.repo.create("alice", `generated-${String(seq)}`, "fingerprint", 1)).id };
   }
 }
 

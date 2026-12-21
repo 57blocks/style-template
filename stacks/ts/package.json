@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "fmt": "prettier --write src",
-    "lint": "prettier --check src && tsc --noEmit && eslint src",
+    "fmt": "prettier --write src test && eslint --fix src test",
+    "lint": "prettier --check src test && tsc --noEmit && tsc --noEmit -p tsconfig.test.json && eslint src test",
     "test:db": "tsc -p tsconfig.test.json && node --test --test-concurrency=1 dist-test/test/*.test.js",
     "build": "tsc -p tsconfig.build.json",
     "generate": "PRISMA_HIDE_UPDATE_MESSAGE=1 prisma generate --schema test/prisma/schema.prisma"

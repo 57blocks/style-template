@@ -62,9 +62,11 @@ tests too.
 One to three lines, saying what the code can't: why this way, which constraint
 it meets. It describes the code as it is now: no history ("replaced X", "used
 to"), no dates or anecdotes, no plans ("for now", "until we move to Y"), no
-rule, ticket or PR ids. A doc comment claims only what the code enforces. A
-reasoned escape (`// BE-002: <reason>`, `// STY-007: <reason>`) is a directive
-the linter reads, not a comment, and keeps its rule id.
+rule, ticket or PR ids. A doc comment claims only what the code enforces. Work
+left to do is written one way only: a TODO naming its ticket, `TODO(ABC-123):
+<what>` (STY-010). A reasoned escape (`// BE-002: <reason>`, `// STY-007:
+<reason>`) is a directive the linter reads, not a comment, and keeps its rule
+id.
 
 - **Flag:** `// increment i`; `// changed by Sam in March to fix the bug`;
   `// temporary, until the new API`; `// see BE-009`; a doc saying "never null" on a function that

@@ -4,7 +4,7 @@ import com.example.payment.repository.PaymentRepository;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
-/** Records payments the payment processor reports, once per paymentRef (BE-023). */
+/** Records payments the payment processor reports, once per paymentRef. */
 @Service
 public class PaymentService {
     /** A payment as the API returns it. */
@@ -47,17 +47,19 @@ public class PaymentService {
         if (!isValid(req)) {
             throw new InvalidPaymentException();
         }
-        PaymentRepository.Recorded r;
+        PaymentRepository.Recorded recorded;
         try {
-            r = payments.record(req.paymentRef(), req.orderId(), req.amount());
+            recorded = payments.record(req.paymentRef(), req.orderId(), req.amount());
         } catch (PaymentRepository.OrderMissingException e) {
             throw new PaymentOrderNotFoundException();
         }
-        var p = r.payment();
-        if (p.orderId() != req.orderId() || p.amount() != req.amount()) {
+        var stored = recorded.payment();
+        if (stored.orderId() != req.orderId() || stored.amount() != req.amount()) {
             throw new PaymentConflictException();
         }
-        return new Recorded(new PaymentDto(p.id(), p.paymentRef(), p.orderId(), p.amount()), r.created());
+        return new Recorded(
+                new PaymentDto(stored.id(), stored.paymentRef(), stored.orderId(), stored.amount()),
+                recorded.created());
     }
 
     private static boolean isValid(RecordPayment req) {

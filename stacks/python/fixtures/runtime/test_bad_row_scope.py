@@ -59,12 +59,12 @@ async def test_bad_row_scope(db: tuple[AsyncSession, QueryCounter], variant: str
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
         async def create(region: str) -> str:
-            id_ = await OrderRepository(session).create(ALICE, f"region-key-{next(keys)}", "fp", 1)
+            order = await OrderRepository(session).create(ALICE, f"region-key-{next(keys)}", "fp", 1)
             await session.execute(
-                text("UPDATE orders SET region = :r WHERE id = :id"), {"r": region, "id": id_}
+                text("UPDATE orders SET region = :r WHERE id = :id"), {"r": region, "id": order.id}
             )
             await session.commit()
-            return str(id_)
+            return str(order.id)
 
         async def probe(scopes: list[str], id_: str) -> tuple[int, bool]:
             headers = {"X-User-Id": "sam", "X-User-Roles": "support"}

@@ -35,8 +35,8 @@ export function loadProject() {
     // per stack ({} while it has none: the spec alone is checked).
     apis: p.apis ?? [],
     migrations: p.migrations ?? null,
-    jobs: p.jobs ?? null,
-    jobsCode: p.jobsCode ?? [],
+    // The jobs files: a file or a list (one per service).
+    jobs: [p.jobs ?? []].flat(),
     layers: p.layers ?? {},
   };
 }
