@@ -2,9 +2,9 @@
 // BE-007: an applied migration is never edited or deleted.
 //
 // <dir>/../<dir name>.lock (migrations.lock for migrations/) records the sha256 of every migration that has been
-// applied (merged into the default branch). Editing or deleting one of those files is an error:
+// recorded (committed with the change that added it). Editing or deleting one of those files is an error:
 // fix forward with a new migration instead. A new file with no lock entry is
-// fine; `--update` records it once it is merged (CI on the default branch runs that step).
+// fine; `--update` records it, and the change commits the lock (CI fails while it is stale).
 //
 // A migration is any file named like one: a version, then a name (V3__orders.sql,
 // 0012_settlement_catalog_key.ts). SQL, TypeScript, JavaScript and Python

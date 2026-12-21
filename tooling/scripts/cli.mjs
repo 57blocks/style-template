@@ -6,9 +6,9 @@
 //                                one check: ast-grep rules, squawk on unlocked
 //                                migrations, the migration lock (BE-007), the
 //                                spec lint, the jobs check
-//   style lock                   record newly merged migrations (CI on the default branch)
+//   style lock                   record new migrations (commit the lock with them)
 //   style tests [--update]       BE-026: the last test run against the tests lock;
-//                                --update records the tests that ran (CI on the default branch)
+//                                --update records the tests that ran (commit the lock)
 //   style review [--base=<ref>]  a brief for the REV-xxx review rules (rules/REVIEW.md),
 //                                to hand to a reviewer with a fresh context
 //   style gate <name>            a gate with bounded retries, for agents

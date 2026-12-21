@@ -13,8 +13,8 @@
 // code finding: the message says so and the gate treats it as infra.
 //
 // `--update` records the tests that ran, and only when nothing is missing or
-// skipped. CI on the default branch runs it after a merge, like the migration
-// lock. Removing a test on purpose is a reviewed change to the lock itself.
+// skipped. A change commits the updated lock with its new tests, like the
+// migration lock, and CI fails while it is stale. Removing a test on purpose is a reviewed change to the lock itself.
 //
 // Usage: node tooling/scripts/check-tests.mjs [--update] [--json]
 //          [--lock=<file>] [--report=<stack>=<path> ...] [--all-rules]
@@ -82,7 +82,7 @@ if (missing.length) {
 }
 
 if (update && findings.length === 0) {
-  const next = { $comment: lock?.$comment ?? "Every test that ran, per stack (BE-026). Written by `check-tests.mjs --update` on the default branch; edited by hand only to remove a test on purpose, in a reviewed change." };
+  const next = { $comment: lock?.$comment ?? "Every test that ran, per stack (BE-026). Written by `check-tests.mjs --update` and committed with each change; edited by hand only to remove a test on purpose, in a reviewed change." };
   // With no findings every locked test ran, so the tests that ran are the whole new lock.
   for (const stack of stacks) next[stack] = [...new Set(ran[stack])].sort();
   mkdirSync(path.dirname(lockPath), { recursive: true });

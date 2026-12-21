@@ -54,9 +54,9 @@ init 对新项目和已有项目都适用。对已有项目，它会识别技术
 | `style migrations` | 迁移锁：已记录的迁移不能再修改 |
 | `style api` | API spec lint（x- 扩展、要求的契约测试） |
 | `style jobs` | 定时任务及其入口 |
-| `style lock` | 记录迁移：第一次发布前运行一次，之后在默认分支的 CI 上运行 |
+| `style lock` | 记录迁移：第一次发布前运行一次，之后在每个新增迁移的改动里运行 |
 | `style review [--base=<ref>]` | 评审规则（REV-xxx，`rules/REVIEW.zh-CN.md`）的简报，开 PR 前交给一个上下文全新的评审者 |
-| `style tests [--update]` | BE-026：测试锁里的每个测试仍在运行（在 `make test-db` 之后）；`--update` 记录新测试，在默认分支的 CI 上运行 |
+| `style tests [--update]` | BE-026：测试锁里的每个测试仍在运行（在 `make test-db` 之后）；`--update` 记录新测试，随改动一起提交 |
 | `style gate <name>` | 有重试上限的 gate，给 agent 用 |
 | `style level [ids level]` | 查看或设置规则级别：`style level BE-016 BE-024 warn --reason=… --for=90d`；`--baseline` 按当前的检查结果重新生成 |
 | `style init [dir]` | 接入项目 |
@@ -82,7 +82,7 @@ init 对新项目和已有项目都适用。对已有项目，它会识别技术
 - run: npm run style:check
 ```
 
-（没有这些 script 时：先 `npm --prefix .style ci`，再 `.style/node_modules/.bin/style check`。）项目开始锁定迁移之后，每次迁移合并进默认分支（用来发布的那个分支），由这个分支上的 CI 运行 `npm run style -- lock`，并提交更新后的锁文件。
+（没有这些 script 时：先 `npm --prefix .style ci`，再 `.style/node_modules/.bin/style check`。）项目开始锁定迁移之后，新增迁移的改动运行 `npm run style -- lock`，把锁和迁移一起提交；新增测试同样用 `npm run style -- tests --update`。锁不是最新时 CI 会失败（docs/GUIDE.zh-CN.md 第 13 节）。
 
 ## 升级
 

@@ -1,5 +1,5 @@
 {
-  "$comment": "Every test that ran, per stack (BE-026). Written by `check-tests.mjs --update` on the default branch; edited by hand only to remove a test on purpose, in a reviewed change.",
+  "$comment": "Every test that ran, per stack (BE-026). Written by `check-tests.mjs --update` and committed with each change; edited by hand only to remove a test on purpose, in a reviewed change.",
   "go": [
     "example.com/styletemplate/internal/http::TestCreateOrderEndpointIdempotent",
     "example.com/styletemplate/internal/http::TestListOrdersEndpointPaging",

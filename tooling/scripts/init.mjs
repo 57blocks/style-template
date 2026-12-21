@@ -390,13 +390,13 @@ gate-check:
 gate-test-db:
 \t$(STYLE) gate test-db
 
-# CI on the default branch only, after a migration is merged: record its
-# checksum (BE-007).
+# In a change that adds a migration: record its checksum (BE-007) and commit
+# the lock with it. CI fails while the lock is out of date.
 migrations-lock:
 \t$(STYLE) lock
 
-# CI on the default branch only, after make test-db: record the tests that
-# ran (BE-026).
+# After make test-db: record the tests that ran (BE-026) and commit the lock
+# with the change. CI fails while the lock is out of date.
 tests-lock:
 \t$(STYLE) tests --update
 `;
@@ -765,9 +765,9 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     `4. When you write contract tests, set each API's \`tests\` in \`apis\` in ${DIR}/project.json (its test directory per stack) so the spec lint asks for them.`,
     `5. Compare your linter configs with the template's: ${refs}.`,
     locked
-      ? `6. After a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock (${CI_EXAMPLE}).`
-      : `6. Before the first release, run \`${cmd().lock}\` once and commit ${DIR}/locks/. From then on, after a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock (${CI_EXAMPLE}).`,
-    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   After the tests in CI, run \`${cmd().run} tests\`. On the default branch, CI then runs \`${cmd().run} tests --update\` and commits ${DIR}/locks/tests.lock (${CI_EXAMPLE}); from then on a recorded test that stops running fails the check.`,
+      ? `6. A change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI fails while the lock is out of date (${CI_EXAMPLE}). To change a migration the branch already locked, drop its line from the lock and lock again.`
+      : `6. Before the first release, run \`${cmd().lock}\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI fails while the lock is out of date (${CI_EXAMPLE}).`,
+    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   After the tests in CI, run \`${cmd().run} tests\`, then \`${cmd().run} tests --update\`, and fail when ${DIR}/locks/tests.lock changed: a change commits the lock with its new tests (${CI_EXAMPLE}). A recorded test that stops running fails the check; removing one on purpose is a reviewed edit of the lock.`,
     ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
     "",
   ].join("\n");
@@ -785,8 +785,8 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
       `fix the findings, or turn rules down with ${cmd().run} level (a reason is required)`,
       found.apis.length ? `add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"}` : `export the API spec to a file and list it in apis in ${DIR}/project.json (how, per service: ${DIR}/ADOPTION.md)`,
       lockNow
-        ? `after a migration merges into the default branch: ${cmd().lock} (CI on that branch)`
-        : `before the first release: ${cmd().lock}, then run it in CI after each merge into the default branch`,
+        ? `in each change that adds a migration: ${cmd().lock}, and commit the lock`
+        : `before the first release: ${cmd().lock}, then in each change that adds a migration`,
       `make the tests write their reports and run ${cmd().run} tests after them (BE-026: ${DIR}/ADOPTION.md, step 7)`,
     ],
     `${DIR}/ADOPTION.md`,

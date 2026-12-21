@@ -75,9 +75,9 @@ stack's example code instead (`--stack=go|python|ts|jvm`).
 | `style migrations` | The migration lock: recorded migrations must not change |
 | `style api` | The API spec lint (x- extensions, contract tests asked for) |
 | `style jobs` | Scheduled jobs and their entrypoints |
-| `style lock` | Record migrations: once before the first release, then CI on the default branch |
+| `style lock` | Record migrations: once before the first release, then in each change that adds one |
 | `style review [--base=<ref>]` | A brief for the review rules (REV-xxx, `rules/REVIEW.md`) to hand to a fresh-context reviewer before a pull request |
-| `style tests [--update]` | BE-026: every test in the tests lock still runs (after `make test-db`); `--update` records new tests, in CI on the default branch |
+| `style tests [--update]` | BE-026: every test in the tests lock still runs (after `make test-db`); `--update` records new tests, committed with the change |
 | `style gate <name>` | A gate with bounded retries, for agents |
 | `style level [ids level]` | List rule levels, or set them: `style level BE-016 BE-024 warn --reason=… --for=90d`; `--baseline` regenerates it from today's findings |
 | `style init [dir]` | Set a project up |
@@ -107,9 +107,10 @@ a summary line; `--format=lines` (or `STYLE_FORMAT=lines`) prints one
 ```
 
 (Without the scripts: `npm --prefix .style ci`, then `.style/node_modules/.bin/style check`.)
-Once the project locks its migrations, after a migration merges into the default
-branch (the one you release from), CI on that branch runs `npm run style -- lock`
-and commits the updated lock.
+Once the project locks its migrations, a change that adds one runs
+`npm run style -- lock` and commits the lock with it; likewise
+`npm run style -- tests --update` for new tests. CI fails while a lock is out
+of date (docs/GUIDE.md, section 13).
 
 ## Upgrading
 

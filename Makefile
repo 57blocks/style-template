@@ -120,13 +120,13 @@ test-db-jvm:
 enforcement:
 	node tooling/scripts/enforcement.mjs
 
-# CI on the default branch only, after a migration is merged: record its
-# checksum (BE-007).
+# In a change that adds a migration: record its checksum (BE-007) and commit
+# the lock with it. CI fails while the lock is out of date.
 migrations-lock:
 	node tooling/scripts/check-migrations.mjs --update
 
-# CI on the default branch only, after make test-db: record the tests that
-# ran (BE-026).
+# After make test-db: record the tests that ran (BE-026) and commit the lock
+# with the change. CI fails while the lock is out of date.
 tests-lock:
 	node tooling/scripts/check-tests.mjs --update
 

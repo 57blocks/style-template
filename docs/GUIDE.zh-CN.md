@@ -207,14 +207,14 @@ BE-020: listRegions with parent=eu as a caller covering [eu-west] returned 200 [
    - 加外键或检查约束分两步：一个迁移里加 `NOT VALID`，下一个迁移里 `VALIDATE`。
    - 让迁移可以重复执行（`IF NOT EXISTS` 或 `DO` 块）。
 3. `make check-db`。
-4. 迁移合并进默认分支（用来发布的那个分支）后，由这个分支上的 CI 运行 `make migrations-lock` 记录它的校验和。此后任何对它的修改都会被报为 BE-007。
+4. 项目开始锁定之后（见下文），在这次改动的最后一步运行 `make migrations-lock`，把锁和迁移一起提交；锁不是最新时 CI 会失败。此后任何对它的修改都会被报为 BE-007。要改本分支已经锁过的迁移，先从锁里删掉它那一行，再重新锁。
 
 ### 什么时候开始锁定
 
 锁定决定了一个迁移是否算作历史：BE-007 只禁止修改锁文件里记录过的迁移。AGENTS.md 也是这样告诉 agent 的。
 
 - **开发阶段**（还没发布，数据库可以重建）：不锁定。`init` 默认不锁定，除非加 `--lock`，所以迁移仍然可以改写、合并或重新编号。squawk 会检查所有迁移（BE-006）。
-- **第一次发布之前**：整理迁移（可以压缩合并），运行一次 `style lock` 并提交 `.style/locks/`。然后在默认分支的 CI 里加上锁定步骤（第 13 节）。此后已记录的迁移永远不再修改，有问题就新建迁移来修正。
+- **第一次发布之前**：整理迁移（可以压缩合并），运行一次 `style lock` 并提交 `.style/locks/`。然后在 CI 里加上锁检查（第 13 节）。此后已记录的迁移永远不再修改，有问题就新建迁移来修正。
 - **已经上线的现有项目**：运行 `init --lock`，把现有的迁移锁定为基线。
 - **解锁**：`.style/locks/` 受保护，agent 改不了。由人删除 `.style/locks/<目录>.lock`（或其中要放开的条目）并提交；之后 `style lock` 会重新记录。只有在开发环境以外的数据库还没执行过这些迁移时才这样做。
 
@@ -320,7 +320,7 @@ node tooling/scripts/gate.mjs check --reset
 |---|---|
 | `.style/node_modules/.bin/style check` | 全部检查：ast-grep 规则、对未锁定迁移运行 squawk、迁移锁、spec lint、定时任务检查 |
 | `style gate check` | 同上，通过 gate 运行，供 agent 使用 |
-| `style lock` | 记录迁移：第一次发布前运行一次，之后每次合并进默认分支后运行（在这个分支的 CI 上） |
+| `style lock` | 记录迁移：第一次发布前运行一次，之后在每个新增迁移的改动里运行 |
 | `style upgrade [version]` | 升级到最新（或指定）的版本（见下文） |
 | `style rules [<id> ...]` | 一条规则及其原因；不带编号时显示 RULES.md 和 REVIEW.md 在哪里 |
 
@@ -388,8 +388,9 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 |---|---|
 | 每个 pull request | `make check`、`make test-db` |
 | 改动了受保护文件的 pull request | 额外运行 `make verify`；`make check-protected` 列出改动的受保护文件，CODEOWNERS 要求审核 |
-| 迁移合并后的默认分支（项目开始锁定之后，见第 7 节） | `make migrations-lock`，并提交更新后的锁文件 |
-| 默认分支，`make test-db` 之后 | `make tests-lock`，锁文件有变化时提交 `tests.lock`（BE-026） |
+| 每个 pull request，`make test-db` 之后 | `make migrations-lock`（项目开始锁定之后，见第 7 节）和 `make tests-lock`，然后 `git status` 显示锁有变化就失败（BE-007、BE-026） |
+
+每个改动自己带上锁的更新：新增的迁移和测试，以及有意删除的测试（作为一次经过评审的修改）。合并后没有任何东西写入默认分支，所以 branch protection 不需要开例外，每一次锁的变化都经过评审。
 
 ### 有自己构建方式的项目
 
@@ -421,48 +422,30 @@ jobs:
       - run: npm run style:check
       - run: npm test # each package writes its report to .style/.gates/reports/
       - run: npm run style -- tests
-      - name: Keep the test reports for the lock update
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # Leave out `npm run style -- lock` while the project doesn't lock
+      # its migrations yet (section 7).
+      - name: Check the style rule locks are up to date
+        run: |
+          npm run style -- lock
+          npm run style -- tests --update
+          changed=$(git status --porcelain -- .style/locks)
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            git diff -- .style/locks
+            echo "::error::The style rule locks are out of date. Download the style-locks artifact of this run, copy it over .style/locks/ and commit it."
+            exit 1
+          fi
+      - name: Keep the updated locks
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: style-test-reports
-          path: .style/.gates/reports/
+          name: style-locks
+          path: .style/locks/
           include-hidden-files: true # .style/ is hidden: skipped without it
-          retention-days: 1
-
-  update-style-locks:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: update-style-locks
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm run style:install
-      - uses: actions/download-artifact@v4
-        with:
-          name: style-test-reports
-          path: .style/.gates/reports/
-      - run: npm run style -- lock
-      - run: npm run style -- tests --update
-      - name: Commit the locks
-        run: |
-          git add .style/locks
-          if git diff --cached --quiet; then exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Update the style rule locks"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          if-no-files-found: ignore
 ```
 
-更新锁的 job 用 workflow 的 token 推送到默认分支：branch protection 必须允许它推送，而且它的提交不会再触发任何 workflow。pull request 只对照锁做检查；第一次合并之前还没有测试锁，`style tests` 没有东西可比。
+测试锁也可以在开发者自己的机器上生成（完整跑一遍测试后运行 `style tests --update`），但只有覆盖所有技术栈测试的那次运行才能给出完整的锁；CI 的产物最省事。两个分支都新增了测试时，`tests.lock` 可能冲突：任取一边，再运行一次锁的步骤即可。
 
 各个 TypeScript 测试框架怎么输出报告，每个包一个文件，放在 `.style/.gates/reports/ts/` 里（路径相对于包所在的目录）：
 
@@ -507,10 +490,10 @@ jobs:
 | `gate-check`、`gate-test-db`、`gate-verify` | 同上，通过 gate 运行，供 agent 使用 |
 | `test-gate` | gate 自身的测试 |
 | `check-protected` | 在 PR 中列出改动的受保护文件（对比 PR 的目标分支，没有时对比 `origin/HEAD`；可用 `BASE=<ref>` 指定） |
-| `migrations-lock` | 在默认分支上记录新迁移的校验和 |
+| `migrations-lock` | 在新增迁移的改动里记录它的校验和，并提交锁 |
 | `rule` | 一条规则及其原因：`make rule ID=BE-016` |
 | `review` | 开 PR 前：给上下文全新的评审者看的评审规则（REV-xxx）简报；`BASE=<ref>` 指定基准分支 |
-| `tests-lock` | 在默认分支上、`test-db` 之后：记录跑过的测试（BE-026） |
+| `tests-lock` | `test-db` 之后：记录跑过的测试，并提交锁（BE-026） |
 | `style check`、`style gate`、`style lock`、`style tests`、`style review`、`style upgrade` | 由 `init.mjs` 接入的项目里的同一组检查（见第 11 节） |
 
 ### 15.2 Spec 扩展
