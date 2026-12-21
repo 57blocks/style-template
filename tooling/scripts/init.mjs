@@ -36,7 +36,7 @@
 // --upgrade, run by `style upgrade` (upgrade.mjs) once the newer version is
 // installed, keeps the project's decisions: it finds migrations
 // directories that appeared since (and locks them if the project locks its
-// migrations already), replaces the AGENTS.md rules
+// migrations already) and API specs that appeared since, replaces the AGENTS.md rules
 // section, and re-measures: a warn level an older init wrote is removed once
 // its rule has no findings, a rule failing at error is reported (never turned
 // down), and a level a person wrote is never changed. It also moves a project set up by an older init (rules/,
@@ -778,12 +778,17 @@ function planUpgrade() {
   }
 
   // Migrations directories that appeared since are added, and locked as a
-  // baseline if the project locks its migrations already.
+  // baseline if the project locks its migrations already. API specs that
+  // appeared since join apis with no tests yet: the spec alone is checked.
+  const found = existing ? detect(target) : null;
   const cur = [proj.migrations ?? []].flat();
-  const added = existing ? [detect(target).migrations ?? []].flat().filter((d) => !cur.includes(d)) : [];
-  if (added.length > 0 || legacy || hasOldFields) {
+  const added = found ? [found.migrations ?? []].flat().filter((d) => !cur.includes(d)) : [];
+  proj.apis ??= [];
+  const addedApis = found ? found.apis.filter((a) => !proj.apis.some((known) => known.spec === a.spec)) : [];
+  if (added.length > 0 || addedApis.length > 0 || legacy || hasOldFields) {
     const all = [...cur, ...added];
     proj.migrations = all.length === 0 ? null : all.length === 1 ? all[0] : all;
+    proj.apis = [...proj.apis, ...addedApis];
     const i = writes.findIndex((w) => w.rel === `${DIR}/project.json`);
     if (i >= 0) writes.splice(i, 1);
     plan(`${DIR}/project.json`, json({ ...proj, $comment: PROJECT_COMMENT }), true);
@@ -797,7 +802,7 @@ function planUpgrade() {
   planHook();
   planSkill();
   planScripts();
-  globalThis.upgradeState = { legacy, added, locking: legacy || isLocking() };
+  globalThis.upgradeState = { legacy, added, addedSpecs: addedApis.map((a) => a.spec), locking: legacy || isLocking() };
 }
 
 // The project locks its migrations once any lock is recorded.
@@ -808,7 +813,7 @@ function isLocking() {
 }
 
 function finishUpgrade() {
-  const { legacy, added, locking } = globalThis.upgradeState;
+  const { legacy, added, addedSpecs, locking } = globalThis.upgradeState;
   for (const [from, to] of moves) {
     mkdirSync(path.dirname(inTarget(to)), { recursive: true });
     renameSync(inTarget(from), inTarget(to));
@@ -849,6 +854,7 @@ function finishUpgrade() {
     "",
     ...(legacy ? [`- Moved the older layout into ${DIR}/: project.json, levels.json, the locks (${String(moves.filter(([, t]) => t.includes("/locks/")).length)}); removed ${list(removals)}.`] : []),
     `- New migrations directories${locking ? ", locked as a baseline" : " (not locked: the project doesn't lock its migrations yet)"}: ${added.length ? list(added) : "none"}.`,
+    `- New API specs, added to \`apis\` in ${DIR}/project.json with no tests yet (set each one's \`tests\` once it has contract tests): ${addedSpecs.length ? list(addedSpecs) : "none"}.`,
     `- Back at error (no findings left): ${raised.length ? raised.join(", ") : "none"}.`,
     `- Failing at error: ${failing.length ? `${failing.map(([id, n]) => `${id} (${String(n)})`).join(", ")}. Fix them, or defer some: \`${deferCommand(failing.map(([id]) => id))}\` (all at once: \`${baselineCommand()}\`)` : "none"}.`,
     "- Kept: the project's layout and every level a person wrote.",
@@ -867,6 +873,7 @@ function finishUpgrade() {
           [
             ...(legacy ? [["layout", `moved into ${DIR}/`]] : []),
             ["new migrations", added.length ? added.join(", ") : "none"],
+            ["new API specs", addedSpecs.length ? addedSpecs.join(", ") : "none"],
             ["back at error", raised.length ? raised.join(", ") : "none"],
             ["failing at error", failing.length ? failing.map(([id, n]) => `${id} (${String(n)})`).join(", ") : "none"],
           ],

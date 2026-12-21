@@ -529,11 +529,15 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   const olderProject = readJson(path.join(old, ".style/project.json"));
   delete olderProject.apis;
   writeFileSync(path.join(old, ".style/project.json"), JSON.stringify({ ...olderProject, spec: "openapi.json", tests: { ts: "svc/test" }, jobsCode: [] }));
+  // A second service's spec appeared since: upgrade adds it to apis, with no tests yet.
+  mk("svc/admin/openapi.yaml", "openapi: 3.1.0\npaths: {}\n");
   const r3 = init(old, ["--upgrade"]);
   const p3 = readJson(path.join(old, ".style/project.json"));
   if (r3.status !== 0) problems.push(`init --upgrade: exited ${String(r3.status)}: ${r3.stderr.trim()}`);
-  if (JSON.stringify(p3?.apis) !== '[{"spec":"openapi.json","tests":{"ts":"svc/test"}}]' || ["spec", "tests", "jobsCode"].some((f) => f in (p3 ?? {})))
-    problems.push(`init --upgrade: an older spec and tests became ${JSON.stringify({ apis: p3?.apis, spec: p3?.spec, tests: p3?.tests })}, want apis`);
+  if (JSON.stringify(p3?.apis) !== '[{"spec":"openapi.json","tests":{"ts":"svc/test"}},{"spec":"svc/admin/openapi.yaml","tests":{}}]' || ["spec", "tests", "jobsCode"].some((f) => f in (p3 ?? {})))
+    problems.push(`init --upgrade: an older spec and tests, and a new spec, became ${JSON.stringify({ apis: p3?.apis, spec: p3?.spec, tests: p3?.tests })}, want both in apis`);
+  if (!readFileSync(path.join(old, ".style/UPGRADE.md"), "utf8").includes("New API specs, added to `apis`") || !readFileSync(path.join(old, ".style/UPGRADE.md"), "utf8").includes("`svc/admin/openapi.yaml`"))
+    problems.push("init --upgrade: UPGRADE.md doesn't name the new API spec");
   if (JSON.stringify(p3?.migrations) !== '["svc/migrations","svc/migrations/audit"]') problems.push(`init --upgrade: migrations are ${JSON.stringify(p3?.migrations)}`);
   if (existsSync(path.join(old, ".style/locks"))) problems.push("init --upgrade: locked a new migrations directory in a project that doesn't lock yet");
   // With --lock, init locks the migrations; upgrade then locks a new directory too.

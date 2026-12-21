@@ -92,7 +92,7 @@ npm run style -- upgrade 0.2.0     # or a given one
 npm run style -- upgrade --dry-run # only say where it would move
 ```
 
-它会找到最新的 `vX.Y.Z` tag（或 registry 上的最新版本），把 `.style/package.json` 指向它并安装，然后用新版本的代码执行升级。完成后提交 `.style/`。升级会保留项目自己的决定：项目已经在锁定迁移时，锁定新出现的迁移目录，把已经没有问题的规则调回 error，从不修改由人设置的级别。
+它会找到最新的 `vX.Y.Z` tag（或 registry 上的最新版本），把 `.style/package.json` 指向它并安装，然后用新版本的代码执行升级。完成后提交 `.style/`。升级会保留项目自己的决定：加入新出现的迁移目录（项目已经在锁定迁移时，同时锁定它们）和新出现的 API spec，把已经没有问题的规则调回 error，从不修改由人设置的级别。
 
 ## 检查什么
 

@@ -578,6 +578,9 @@ project's decisions:
 - It finds migrations directories that appeared since and adds them to
   `project.json`. If the project locks its migrations already (any lock in
   `.style/locks/`), it locks them too; existing locks are untouched.
+- It finds API specs that appeared since and adds them to `apis` with no
+  tests (`"tests": {}`): the spec alone is checked until you set the
+  directories of its contract tests. UPGRADE.md lists them.
 - It replaces the AGENTS.md rules section in place and updates the hook.
 - It re-measures. A warn level an older init wrote is removed once its rule
   has no findings, so the rule is back at error. A rule failing at error is

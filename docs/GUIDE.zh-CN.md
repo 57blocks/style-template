@@ -363,6 +363,7 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 运行 `.style/node_modules/.bin/style upgrade`（或 `npm run style -- upgrade`）。它会找到最新的版本，即 git 依赖里最高的 `vX.Y.Z` tag，或者 registry 上的最新版本；把 `.style/package.json` 指向它，用 `npm --prefix .style install` 安装（同时更新 lock），然后用新版本的代码执行升级。`style upgrade 1.2.0` 升级到指定版本，`--dry-run` 只显示会升级到哪个版本，`--no-bump` 则用已经安装的版本执行升级（适用于手动改过依赖的情况）。它会保留项目自己的决定：
 
 - 找出之后新增的迁移目录，加进 `project.json`。如果项目已经在锁定迁移（`.style/locks/` 里有锁文件），也会锁定它们；已有的锁文件不动。
+- 找出之后新增的 API spec，加进 `apis`，`tests` 为空（`"tests": {}`）：在你填上它的契约测试目录之前，只检查 spec 本身。UPGRADE.md 会列出它们。
 - 原地替换 AGENTS.md 里的规则一节，并更新 hook。
 - 重新测量。旧版 init 生成的 warn 级别，一旦对应规则没有问题了就会删掉，规则恢复为 error。处于 error 且有问题的规则会被列出来，并附上调低它们的命令，升级本身从不调低规则。由人设置的级别永远不会被修改。
 - `.style/UPGRADE.md`（只有英文版）列出改了什么；连续运行两次，第二次不会有任何改动。

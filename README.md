@@ -120,8 +120,10 @@ npm run style -- upgrade --dry-run # only say where it would move
 
 It finds the newest `vX.Y.Z` tag (or registry version), points `.style/package.json`
 at it, installs it, and runs the upgrade with the new version's code. Commit
-`.style/` afterwards. Upgrade keeps the project's decisions: it locks new migrations directories if the project locks already, raises
-rules that no longer have findings, and never changes a level a person wrote.
+`.style/` afterwards. Upgrade keeps the project's decisions: it adds new
+migrations directories (locked if the project locks already) and new API
+specs, raises rules that no longer have findings, and never changes a level a
+person wrote.
 
 ## What it checks
 
