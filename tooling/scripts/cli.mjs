@@ -22,7 +22,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
-import { PKG, PROJECT } from "./lib/context.mjs";
+import { PKG, PROJECT, strayCopy } from "./lib/context.mjs";
 import { formatGrouped, linesFormat } from "./lib/format.mjs";
 import { loadLevels, untilOf } from "./lib/levels.mjs";
 
@@ -30,6 +30,14 @@ const CHECKS = { sg: "check-sg", sql: "check-sql", migrations: "check-migrations
 const [cmd, ...rest] = process.argv.slice(2);
 const script = (name) => path.join(PKG, "tooling/scripts", `${name}.mjs`);
 const run = (name, args) => spawnSync(process.execPath, [script(name), ...args], { stdio: "inherit", env: { ...process.env, STYLE_PROJECT: PROJECT.root } }).status ?? 2;
+
+// Only the project's own copy runs; init and upgrade may come from another,
+// since they are how a project gets (or moves) its copy.
+const stray = cmd === "init" || cmd === "upgrade" ? null : strayCopy();
+if (stray) {
+  console.error(`style: ${stray}`);
+  process.exit(2);
+}
 
 let status;
 if (cmd === "check" && (linesFormat(rest) || rest.includes("--json"))) {

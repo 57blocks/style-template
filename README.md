@@ -41,7 +41,8 @@ npx style init
 Init works on new and existing projects. For an existing one it detects the stacks,
 source directories, migrations and API spec, measures every rule, and writes `.style/` plus a report,
 `.style/ADOPTION.md`. It pins `.style/package.json` to the spec you installed with
-and installs it there, so the root dependency can then be removed.
+and installs it there; then remove the root dependency (the report gives the
+command): `style` runs only from `.style/node_modules` and refuses any other copy.
 
 Migrations are not locked at first: while a project is in development they may
 still change. Before the first release, run `npm run style -- lock` once and add

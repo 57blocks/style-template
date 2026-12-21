@@ -314,7 +314,7 @@ node tooling/scripts/gate.mjs check --reset
 
 在 `.style/` 之外，它只在 AGENTS.md 里追加规则一节（放在标记之间），并把保护 hook 加进 `.claude/settings.json`，这两处都是 agent 会读取的位置。它从不往项目自己的目录里写文件，从不覆盖已有文件，已经接入过的项目会拒绝再次运行；`--dry-run` 只列出会写哪些文件。
 
-`--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.1`）、registry 上的版本，或者一个 tarball。不传时，init 沿用项目安装模板时用的依赖地址：执行过 `npm install -D github:<org>/style-template#v0.2.1` 后，`npx style init` 会让 `.style/` 固定到同一个地址，之后根目录的这个依赖就可以删掉。两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check` 和 `style:install` 三个 script（已有同名的保留原样），所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
+`--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.1`）、registry 上的版本，或者一个 tarball。不传时，init 沿用项目安装模板时用的依赖地址：执行过 `npm install -D github:<org>/style-template#v0.2.1` 后，`npx style init` 会让 `.style/` 固定到同一个地址，之后请删掉根目录的这个依赖（报告里给出了删除命令）：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本，因为那是另一个版本，`npx style` 或 `pnpm exec style` 会用到它。两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check` 和 `style:install` 三个 script（已有同名的保留原样），所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
 
 | 命令 | 作用 |
 |---|---|

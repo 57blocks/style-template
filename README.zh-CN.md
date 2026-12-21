@@ -28,7 +28,7 @@ npx style init --dry-run   # what it found and what it would write
 npx style init
 ```
 
-init 对新项目和已有项目都适用。对已有项目，它会识别技术栈、源码目录、迁移和 API spec，测量每条规则，然后写入 `.style/` 和一份报告 `.style/ADOPTION.md`。它会把 `.style/package.json` 的依赖固定为你安装时用的地址，并装在 `.style/` 里，之后根目录的这个依赖就可以删掉。
+init 对新项目和已有项目都适用。对已有项目，它会识别技术栈、源码目录、迁移和 API spec，测量每条规则，然后写入 `.style/` 和一份报告 `.style/ADOPTION.md`。它会把 `.style/package.json` 的依赖固定为你安装时用的地址，并装在 `.style/` 里；之后请删掉根目录的这个依赖（报告里给出了删除命令）：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。
 
 迁移一开始不锁定：项目还在开发时，迁移仍然可以修改。第一次发布之前运行一次 `npm run style -- lock`，并在 CI 里加上锁定步骤（见下文）；此后已记录的迁移永远不再修改（BE-007）。已经上线的项目改用 `npx style init --lock`，把现有的迁移锁定为基线。
 

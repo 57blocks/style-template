@@ -11,7 +11,7 @@
 // The project is $STYLE_PROJECT, else the nearest directory upward from the
 // working directory with a .style/project.json, else the template itself.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -59,4 +59,20 @@ export function findBin(name) {
     if (existsSync(b)) return b;
     if (path.dirname(d) === d) return null;
   }
+}
+
+// The project's own copy of the template is the one in .style/node_modules,
+// pinned by .style/package.json. A copy in another node_modules (a root
+// dependency left from setting the project up) is another version, and an older
+// one skips what it doesn't understand instead of failing. A source checkout of
+// the template is never refused. Returns why this copy mustn't run, or null.
+export function strayCopy(pkgDir = PKG, project = PROJECT) {
+  if (project.layout !== "style" || !pkgDir.split(path.sep).includes("node_modules")) return null;
+  const name = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")).name;
+  const own = path.join(project.config, "node_modules", name);
+  const bin = path.relative(project.root, path.join(project.config, "node_modules/.bin/style"));
+  if (!existsSync(own))
+    return `the project's copy of the template isn't installed: run \`npm --prefix ${path.relative(project.root, project.config)} ci\`, then ${bin}.`;
+  if (realpathSync(own) === realpathSync(pkgDir)) return null;
+  return `this is the template in ${pkgDir}, not the project's copy (${path.relative(project.root, own)}, pinned in its package.json). Run ${bin}, or the package.json scripts (npm run style:check), and remove the other dependency on ${name}.`;
 }

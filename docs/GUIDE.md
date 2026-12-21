@@ -474,8 +474,10 @@ what it would write.
 tag (`github:<org>/style-template#v0.2.1`), a registry version, or a tarball.
 Without it, init reuses the spec the project already installed the template with:
 after `npm install -D github:<org>/style-template#v0.2.1`, `npx style init` pins
-`.style/` to that same spec, and the root dependency can then be removed. With
-neither, the default is this checkout (`file:`), which works on one machine only.
+`.style/` to that same spec. Then remove the root dependency (the report gives
+the command): `style` runs only from `.style/node_modules`, and refuses any
+other copy, which would be another version that `npx style` or `pnpm exec
+style` picks up. With neither, the default is this checkout (`file:`), which works on one machine only.
 Init installs the template itself; commit `.style/` with its `package-lock.json`,
 and in CI and after a fresh clone run `npm --prefix .style ci` (a version bump
 uses `install`, which updates the lock). A project with a `package.json` also gets

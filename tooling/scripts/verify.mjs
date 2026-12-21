@@ -516,6 +516,10 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     if (Object.keys(readJson(path.join(old, ".style/levels.json")) ?? {}).join() !== "$comment") problems.push("init (existing): levels.json turns rules down; every rule should start at error");
     const dep = readJson(path.join(old, ".style/package.json"))?.dependencies?.[tplName];
     if (dep !== gitSpec) problems.push(`init (existing): .style/package.json depends on ${String(dep)}, not the project's ${gitSpec}`);
+    // The root dependency only bootstrapped init: the report says to remove it.
+    const adoption = readFileSync(path.join(old, ".style/ADOPTION.md"), "utf8");
+    if (!adoption.includes(`package.json still has ${tplName} in devDependencies`) || !adoption.includes(`npm uninstall ${tplName}`))
+      problems.push("init (existing): ADOPTION.md doesn't say to remove the root dependency on the template");
     const agents = readFileSync(path.join(old, "AGENTS.md"), "utf8");
     if (!agents.startsWith("# Ours\n\nKeep this.") || !agents.includes("style-template:rules")) problems.push("init (existing): AGENTS.md was not kept with the rules section appended");
   }
@@ -538,6 +542,8 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     problems.push(`init --upgrade: an older spec and tests, and a new spec, became ${JSON.stringify({ apis: p3?.apis, spec: p3?.spec, tests: p3?.tests })}, want both in apis`);
   if (!readFileSync(path.join(old, ".style/UPGRADE.md"), "utf8").includes("New API specs, added to `apis`") || !readFileSync(path.join(old, ".style/UPGRADE.md"), "utf8").includes("`svc/admin/openapi.yaml`"))
     problems.push("init --upgrade: UPGRADE.md doesn't name the new API spec");
+  if (!readFileSync(path.join(old, ".style/UPGRADE.md"), "utf8").includes(`npm uninstall ${tplName}`))
+    problems.push("init --upgrade: UPGRADE.md doesn't say to remove the root dependency on the template");
   if (JSON.stringify(p3?.migrations) !== '["svc/migrations","svc/migrations/audit"]') problems.push(`init --upgrade: migrations are ${JSON.stringify(p3?.migrations)}`);
   if (existsSync(path.join(old, ".style/locks"))) problems.push("init --upgrade: locked a new migrations directory in a project that doesn't lock yet");
   // With --lock, init locks the migrations; upgrade then locks a new directory too.

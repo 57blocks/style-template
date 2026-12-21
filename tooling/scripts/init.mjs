@@ -223,9 +223,21 @@ function planScripts() {
     } else if (pkg.scripts[name] !== command) kept.push(name);
   }
   if (kept.length) notes.push(`package.json already has ${kept.join(", ")}; kept as is. The style commands: ${kept.map((n) => `"${n}": "${SCRIPTS[n]}"`).join(", ")}.`);
+  // A root dependency on the template only bootstraps init: once .style/ holds
+  // the project's copy, it is a second version, which npx/pnpm exec would run.
+  const field = ["dependencies", "devDependencies", "optionalDependencies"].find((f) => pkg[f]?.[PKG_JSON.name]);
+  if (field)
+    notes.push(`package.json still has ${PKG_JSON.name} in ${field} (${String(pkg[field][PKG_JSON.name])}). ${DIR}/ holds the project's copy now; the other one is a second version that \`npx style\` or \`pnpm exec style\` would run, and the style command refuses it. Remove it: \`${removeCommand(PKG_JSON.name)}\`.`);
   // Keep the file's own indentation and final newline.
   const indent = text.match(/^[ \t]+(?=")/m)?.[0] ?? 2;
   if (changed) plan("package.json", `${JSON.stringify(pkg, null, indent)}${text.endsWith("\n") ? "\n" : ""}`, true);
+}
+// How the project's own package manager removes a root dependency.
+function removeCommand(name) {
+  if (existsSync(inTarget("pnpm-lock.yaml"))) return `pnpm remove ${existsSync(inTarget("pnpm-workspace.yaml")) ? "-w " : ""}${name}`;
+  if (existsSync(inTarget("yarn.lock"))) return `yarn remove ${name}`;
+  if (existsSync(inTarget("bun.lockb")) || existsSync(inTarget("bun.lock"))) return `bun remove ${name}`;
+  return `npm uninstall ${name}`;
 }
 // What to type: npm scripts when the project has them, else the binary.
 const cmd = () =>
