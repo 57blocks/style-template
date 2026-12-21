@@ -114,7 +114,7 @@ and commits the updated lock.
 
 ```bash
 npm run style -- upgrade           # the newest release
-npm run style -- upgrade 0.2.0     # or a given one
+npm run style -- upgrade 0.2.1     # or a given one
 npm run style -- upgrade --dry-run # only say where it would move
 ```
 

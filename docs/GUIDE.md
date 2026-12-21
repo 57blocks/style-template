@@ -471,9 +471,9 @@ overwrites a file, refuses a project it set up before, and `--dry-run` lists
 what it would write.
 
 `--source` says where `.style/package.json` gets the template: a git URL with a
-tag (`github:<org>/style-template#v0.2.0`), a registry version, or a tarball.
+tag (`github:<org>/style-template#v0.2.1`), a registry version, or a tarball.
 Without it, init reuses the spec the project already installed the template with:
-after `npm install -D github:<org>/style-template#v0.2.0`, `npx style init` pins
+after `npm install -D github:<org>/style-template#v0.2.1`, `npx style init` pins
 `.style/` to that same spec, and the root dependency can then be removed. With
 neither, the default is this checkout (`file:`), which works on one machine only.
 Init installs the template itself; commit `.style/` with its `package-lock.json`,
