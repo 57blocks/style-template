@@ -546,6 +546,9 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   writeFileSync(path.join(old, ".style/protected.json"), JSON.stringify({ ...olderProt, paths: [".style/**", ".claude/settings.json"] }));
   // A second service's spec appeared since: upgrade adds it to apis, with no tests yet.
   mk("svc/admin/openapi.yaml", "openapi: 3.1.0\npaths: {}\n");
+  // The Jest package now writes its report with its own reporter: upgrade
+  // doesn't ask for the template's.
+  mk("svc/jest.config.cjs", 'module.exports = { reporters: ["default", "./test/our-junit.cjs"] };\n');
   const r3 = init(old, ["--upgrade"]);
   const p3 = readJson(path.join(old, ".style/project.json"));
   if (r3.status !== 0) problems.push(`init --upgrade: exited ${String(r3.status)}: ${r3.stderr.trim()}`);
@@ -562,6 +565,10 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   if (!readopted.includes("'s upgrade on") || !readopted.includes("`svc/admin/openapi.yaml`") || !readopted.includes("## The project"))
     problems.push("init --upgrade: ADOPTION.md isn't rewritten from the project as it is now");
   if (existsSync(path.join(old, ".style/locks"))) problems.push("init --upgrade: locked a new migrations directory in a project that doesn't lock yet");
+  if (!readopted.includes("`svc`: writes its report already (`jest.config.cjs`)") || readopted.includes("tooling/reporters/jest-junit.cjs"))
+    problems.push("init --upgrade: ADOPTION.md asks a package that writes its report already to add one");
+  if (!readopted.includes("Add to CODEOWNERS: `/.style/*.json"))
+    problems.push("init --upgrade: ADOPTION.md lost the CODEOWNERS note while no CODEOWNERS names .style/");
   // With --lock, init locks the migrations; upgrade then locks a new directory too.
   const locked = mkdtempSync(path.join(tmpdir(), "init-lock-"));
   const lk2 = (f, text = "{}\n") => {

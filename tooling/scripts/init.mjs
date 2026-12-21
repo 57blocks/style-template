@@ -145,6 +145,8 @@ const STYLE_PROTECTED = [`${DIR}/*.json`, `${DIR}/.gitignore`, `${DIR}/locks/**`
 // CODEOWNERS for the same paths, for the note that suggests it.
 const STYLE_OWNERS = `\`/${DIR}/*.json @your-org/backend-rules\`, \`/${DIR}/.gitignore @your-org/backend-rules\` and \`/${DIR}/locks/ @your-org/backend-rules\``;
 
+const CODEOWNERS_NOTE = `Add to CODEOWNERS: ${STYLE_OWNERS} (changes to what passing means get the rules owners' review). CODEOWNERS only blocks a merge where branch protection or a ruleset requires code owner review; a private repository on GitHub's Free plan has neither, so there the protect hook is the only guard.`;
+
 function planStyleDir(project, { gates, protectedPaths }) {
   plan(
     `${DIR}/package.json`,
@@ -163,7 +165,7 @@ function planStyleDir(project, { gates, protectedPaths }) {
   const prot = JSON.parse(read("rules/protected.json"));
   plan(`${DIR}/protected.json`, json({ $comment: prot.$comment, paths: protectedPaths }));
   if (SOURCE.startsWith("file:")) notes.push(`${DIR}/package.json gets the template from ${SOURCE}, which only this machine has: point it at your git URL and tag (github:<org>/style-template#v${PKG_JSON.version}).`);
-  notes.push(`Add to CODEOWNERS: ${STYLE_OWNERS} (changes to what passing means get the rules owners' review). CODEOWNERS only blocks a merge where branch protection or a ruleset requires code owner review; a private repository on GitHub's Free plan has neither, so there the protect hook is the only guard.`);
+  notes.push(CODEOWNERS_NOTE);
 }
 
 // The rules section joins the project's AGENTS.md, or replaces the one there.
@@ -494,9 +496,21 @@ function tsTestPackages(files) {
                 : deps.includes("jest")
                   ? "jest"
                   : "unknown";
-      return { dir, script, runner };
+      return { dir, script, runner, reports: reportingConfig(files, dir, runner, script, pkg) };
     })
     .sort((x, y) => x.dir.localeCompare(y.dir));
+}
+
+// Where a package already writes a JUnit report: its runner's config file (or
+// package.json's "jest" field, or the test script) names a JUnit reporter.
+// Null when nothing does, and ADOPTION.md then says what to add.
+function reportingConfig(files, dir, runner, script, pkg) {
+  const names = { jest: /^jest\.config\.(c|m)?(j|t)s$/, vitest: /^(vitest|vite)\.config\.(c|m)?(j|t)s$/ }[runner];
+  if (runner === "node") return /junit/.test(script) ? "package.json" : null;
+  if (!names) return null;
+  if (runner === "jest" && /junit/i.test(JSON.stringify(pkg.jest ?? ""))) return "package.json";
+  const config = files.find((f) => path.dirname(f).replace(/^\.$/, "") === dir && names.test(path.basename(f)) && /junit/i.test(readFileSync(inTarget(f), "utf8")));
+  return config ? path.basename(config) : null;
 }
 
 // One line per package: what its runner needs to write its report. `target` is
@@ -514,11 +528,12 @@ function tsReportHow(found, target, dirDefault) {
 // The nested list of tsReportHow: one item per package.
 function perPackage(pkgs, target) {
   const single = target.endsWith(".xml");
-  const lines = pkgs.map(({ dir, script, runner }) => {
+  const lines = pkgs.map(({ dir, script, runner, reports }) => {
     const up = dir ? path.relative(dir, "").split(path.sep).join("/") : ".";
     const file = single ? target : `${target}/${dir ? dir.replaceAll("/", "-") : "root"}.xml`;
     const fromPkg = up === "." ? file : `${up}/${file}`;
     const where = `\`${dir || "."}\``;
+    if (reports) return `${where}: writes its report already (\`${reports}\`); check that it goes ${single ? `to \`${fromPkg}\`` : `into \`${path.posix.dirname(fromPkg)}/\``}`;
     const reporter = `<rootDir>/${up === "." ? "" : `${up}/`}${DIR}/node_modules/${PKG_JSON.name}/tooling/reporters/jest-junit.cjs`;
     return {
       vitest: `${where} (Vitest): in its Vitest config, \`test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]\` and \`test.outputFile: { junit: "${fromPkg}" }\``,
@@ -952,6 +967,10 @@ function finishUpgrade() {
   Object.assign(levels, measuredLevels(new Map(failing.filter(([id]) => !levels[id])), (id) => Boolean(rules[id]), today, "the rules were upgraded"));
   writeFileSync(levelsFile, json(sortLevels(levels)));
 
+  // init suggests CODEOWNERS for .style/; an upgrade keeps suggesting it until
+  // a CODEOWNERS file names .style/.
+  const owned = ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"].some((f) => existsSync(inTarget(f)) && readFileSync(inTarget(f), "utf8").includes(`/${DIR}/`));
+  if (!owned && !notes.some((n) => n.startsWith("Add to CODEOWNERS"))) notes.push(CODEOWNERS_NOTE);
   const list = (xs) => xs.map((x) => `\`${x}\``).join(", ");
   const en = [
     "# Upgrading the backend rules",
