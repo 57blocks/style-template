@@ -54,7 +54,7 @@ import { parseDocument } from "yaml";
 import { PKG as TEMPLATE } from "./lib/context.mjs";
 import { sortLevels } from "./lib/levels.mjs";
 import { GENERATED, measure as measureAt, measuredLevels } from "./lib/measure.mjs";
-import { LINT_STACK } from "./lib/project.mjs";
+import { apisFromOld, LINT_STACK } from "./lib/project.mjs";
 import { globToRegExp } from "./lib/protected.mjs";
 
 const args = process.argv.slice(2);
@@ -301,10 +301,9 @@ async function planNew() {
       kind: "skeleton",
       stacks: [stack],
       sources: { [stack]: tp.sources[stack] },
-      tests: { [stack]: tp.tests[stack] },
       // The same reports as the template's, under .style/.gates/ (gitignored); Gradle keeps its own.
       testReports: { [stack]: tp.testReports[stack].replace(/^\.gates\//, `${DIR}/.gates/`) },
-      spec: tp.spec,
+      apis: tp.apis.map((a) => ({ spec: a.spec, tests: { [stack]: a.tests[stack] } })),
       migrations: tp.migrations,
       jobs: tp.jobs,
       jobsCode: tp.jobsCode.filter((d) => d.startsWith(`stacks/${stack}/`)),
@@ -379,7 +378,7 @@ function planExisting() {
       notes.push(`No file matches the handler globs of BE-001 and BE-005 (${rule.files.join(", ")}), so they check nothing here: list your handler files in layers.handlers in ${DIR}/project.json.`);
   }
   planStyleDir(
-    { kind: "existing", stacks: found.stacks, sources: found.sources, tests: {}, testReports: testReportsFor(found).paths, spec: found.spec, migrations: found.migrations, jobs: null, jobsCode: [] },
+    { kind: "existing", stacks: found.stacks, sources: found.sources, testReports: testReportsFor(found).paths, apis: found.apis, migrations: found.migrations, jobs: null, jobsCode: [] },
     { gates: { check: `${STYLE_BIN} check` }, protectedPaths: [`${DIR}/**`, ".claude/settings.json", SKILL_PATH] },
   );
   planAgents();
@@ -508,10 +507,9 @@ function detect(root) {
   const migDirs = [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
 
   const specs = files.filter((f) => /(^|\/)(openapi|swagger)[^/]*\.(ya?ml|json)$/i.test(f) && !f.includes("fixtures/"));
-  if (specs.length > 1) notes.push(`more than one API spec; using ${specs[0]}, not ${specs.slice(1).join(", ")}`);
 
   const migrations = migDirs.length === 0 ? null : migDirs.length === 1 ? migDirs[0][0] : migDirs.map(([d]) => d);
-  return { files, stacks, sources, migrations, migrationCount: migDirs.reduce((n, [, c]) => n + c, 0), spec: specs[0] ?? null, specHelp: specs.length ? [] : specHelp(root, files) };
+  return { files, stacks, sources, migrations, migrationCount: migDirs.reduce((n, [, c]) => n + c, 0), apis: specs.map((spec) => ({ spec, tests: {} })), specHelp: specs.length ? [] : specHelp(root, files) };
 }
 
 // No spec file: how each service could write one, from the framework it uses.
@@ -643,9 +641,9 @@ function adoptionReport(found, measured) {
     "|---|---|",
     ...found.stacks.map((s) => `| ${s} sources | ${list(found.sources[s])} |`),
     `| Migrations | ${found.migrations ? `${list(found.migrations)} (${String(found.migrationCount)} ${lockState()})` : "none"} |`,
-    `| API spec | ${found.spec ? `\`${found.spec}\`` : "none found"} |`,
+    `| API spec | ${found.apis.length ? found.apis.map((a) => `\`${a.spec}\``).join(", ") : "none found"} |`,
     "",
-    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`spec\`. Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${lockNow ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lock}\`.` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lock}\` once and add the lock step to CI (step 6); from then on a recorded migration never changes (BE-007).`}`,
+    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`apis\` (one entry per API spec). Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${lockNow ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lock}\`.` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lock}\` once and add the lock step to CI (step 6); from then on a recorded migration never changes (BE-007).`}`,
     "",
     "## Rule levels",
     "",
@@ -657,8 +655,8 @@ function adoptionReport(found, measured) {
     "",
     `1. Commit ${DIR}/ with its package-lock.json. In CI, and after a fresh clone, run \`${cmd().install}\` (init already installed it here), then \`${cmd().check}\` in CI.`,
     `2. Fix the findings, or turn a rule down for now with \`${cmd().run} level <id> warn --reason=…\` (a reviewed decision). \`${cmd().run} level\` lists what is turned down; \`${cmd().run} level <id> error\` sets a rule back.`,
-    found.spec ? "3. Add the x- extensions to the API spec (x-roles, x-list, idempotency…): the spec lint lists what is missing." : `3. Export the API spec to a file, commit it, and set \`spec\` in ${DIR}/project.json (one file: the service the contract tests cover); then add its x- extensions. Regenerate it when routes change.${found.specHelp.length ? found.specHelp.map((h) => `\n   - \`${h.dir}\`: ${h.en}`).join("") : ""}`,
-    `4. When you write contract tests, set \`tests\` in ${DIR}/project.json so the spec lint asks for them.`,
+    found.apis.length ? `3. Add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"} (x-roles, x-list, idempotency…): the spec lint lists what is missing.` : `3. Export each API's spec to a file, commit it, and list it in \`apis\` in ${DIR}/project.json; then add its x- extensions. Regenerate a spec when its routes change.${found.specHelp.length ? found.specHelp.map((h) => `\n   - \`${h.dir}\`: ${h.en}`).join("") : ""}`,
+    `4. When you write contract tests, set each API's \`tests\` in \`apis\` in ${DIR}/project.json (its test directory per stack) so the spec lint asks for them.`,
     `5. Compare your linter configs with the template's: ${refs}.`,
     lockNow
       ? `6. After a migration merges into the default branch (the one you release from), CI on that branch runs \`${cmd().lock}\` and commits the lock.`
@@ -670,7 +668,7 @@ function adoptionReport(found, measured) {
   // The console gets plain text; the Markdown is for reading in the repo.
   const text = consoleText(
     [
-      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState()})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lock}`]], ["API spec", found.spec ?? ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
+      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState()})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lock}`]], ["API spec", found.apis.length ? found.apis.map((a) => a.spec) : ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
       warned.length === 0
         ? ["Rule levels", [["", "no findings: every rule is at error"]]]
         : ["Findings", [["at error", warned.map(([id, n]) => `${id} (${String(n)})`).join(", ")]], `Listed at error in ${DIR}/levels.json, so the check fails until they are fixed or turned down. To defer some:\n  ${deferCommand(warned.map(([id]) => id))}`],
@@ -679,7 +677,7 @@ function adoptionReport(found, measured) {
       install ? `commit ${DIR}/ with its package-lock.json (already installed here)` : `npm --prefix ${DIR} install (writes package-lock.json), then commit ${DIR}/ with it`,
       `in CI and after a fresh clone: ${cmd().install}, then ${cmd().check}`,
       `fix the findings, or turn rules down with ${cmd().run} level (a reason is required)`,
-      found.spec ? "add the x- extensions to the API spec" : `export the API spec to a file and set spec in ${DIR}/project.json (how, per service: ${DIR}/ADOPTION.md)`,
+      found.apis.length ? `add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"}` : `export the API spec to a file and list it in apis in ${DIR}/project.json (how, per service: ${DIR}/ADOPTION.md)`,
       lockNow
         ? `after a migration merges into the default branch: ${cmd().lock} (CI on that branch)`
         : `before the first release: ${cmd().lock}, then run it in CI after each merge into the default branch`,
@@ -723,6 +721,13 @@ function planUpgrade() {
   const proj = JSON.parse(readFileSync(inTarget(projRel), "utf8"));
   if (proj.template) fail("init --upgrade: that is the template itself.");
   proj.kind ??= existsSync(inTarget("style.mk")) ? "existing" : "skeleton";
+  // An older project.json names one spec and its tests: they become `apis`.
+  const oldApis = "spec" in proj || "tests" in proj;
+  if (oldApis) {
+    proj.apis = apisFromOld(proj);
+    delete proj.spec;
+    delete proj.tests;
+  }
   const existing = proj.kind === "existing";
 
   if (legacy) {
@@ -761,7 +766,7 @@ function planUpgrade() {
   // baseline if the project locks its migrations already.
   const cur = [proj.migrations ?? []].flat();
   const added = existing ? [detect(target).migrations ?? []].flat().filter((d) => !cur.includes(d)) : [];
-  if (added.length > 0 || legacy) {
+  if (added.length > 0 || legacy || oldApis) {
     const all = [...cur, ...added];
     proj.migrations = all.length === 0 ? null : all.length === 1 ? all[0] : all;
     const i = writes.findIndex((w) => w.rel === `${DIR}/project.json`);

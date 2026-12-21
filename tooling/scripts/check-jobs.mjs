@@ -36,7 +36,8 @@ const STACKS = project.stacks.map((s) => LINT_STACK[s]).filter(Boolean);
 const lc = new LineCounter();
 const doc = parseDocument(readFileSync(jobsFile, "utf8"), { lineCounter: lc });
 const line = (node) => (node?.range ? lc.linePos(node.range[0]).line : 1);
-const spec = project.spec ? parseDocument(readFileSync(path.join(ROOT, project.spec), "utf8")).toJS() : {};
+// Every operation of every spec, for the keys each job must expire.
+const specs = project.apis.map((e) => parseDocument(readFileSync(path.join(ROOT, e.spec), "utf8")).toJS());
 
 // Minutes between runs for the cron forms this repo uses: "M * * * *",
 // "*/N * * * *", "M */N * * *", "M H * * *". Anything else is rejected.
@@ -66,9 +67,10 @@ const push = (node, message) => findings.push({ file, line: line(node), native: 
 const jobsNode = doc.get("jobs");
 const jobs = jobsNode?.items ?? [];
 const ttls = [];
-for (const [p, item] of Object.entries(spec.paths ?? {}))
-  for (const [method, op] of Object.entries(item))
-    if (op?.["x-idempotency-ttl"]) ttls.push({ op: op.operationId, ttl: op["x-idempotency-ttl"], where: `${method.toUpperCase()} ${p}` });
+for (const spec of specs)
+  for (const [p, item] of Object.entries(spec.paths ?? {}))
+    for (const [method, op] of Object.entries(item))
+      if (op?.["x-idempotency-ttl"]) ttls.push({ op: op.operationId, ttl: op["x-idempotency-ttl"], where: `${method.toUpperCase()} ${p}` });
 
 for (const t of ttls) {
   if (!jobs.some((j) => j.get("enforces") === t.op))

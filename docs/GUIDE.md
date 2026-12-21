@@ -519,7 +519,8 @@ The project keeps its code, build and linters. Init:
 
 1. Detects the stacks and their source directories (a monorepo's packages each
    count; test projects don't), every migrations directory (including
-   `migrations/<database>/`) and an OpenAPI file, into `.style/project.json`.
+   `migrations/<database>/`) and every OpenAPI spec (an entry in `apis` each),
+   into `.style/project.json`.
    A stack is found by go.mod, pyproject.toml (or setup.py / requirements.txt
    beside Python code), tsconfig.json, build.gradle(.kts) or pom.xml; plain
    JavaScript isn't covered. Migrations are found by name: `V1__x.sql`,
@@ -540,8 +541,8 @@ The project keeps its code, build and linters. Init:
    (`--grace-days` sets the days). `style level --baseline` rewrites that list
    from the check's findings later.
 4. Writes `.style/ADOPTION.md` (English only): what it found, the rules with
-   findings, and what is left for a person: the spec's `x-` extensions, `tests` in
-   `project.json` once contract tests exist, comparing the linter configs, CI.
+   findings, and what is left for a person: the spec's `x-` extensions, each API's
+   `tests` in `project.json` once contract tests exist, comparing the linter configs, CI.
    It also says when the project's `.gitignore` ignores `.claude/settings.json`,
    which keeps the hook on one machine, and when no file matches the handler
    globs of BE-001 and BE-005: list your handlers in `layers.handlers` in
@@ -549,8 +550,9 @@ The project keeps its code, build and linters. Init:
    With no spec file, it says per service how to write one from its framework:
    where Nest's `SwaggerModule` already builds a spec, which file does it and
    which route serves the JSON; otherwise how to add it (NestJS, Fastify,
-   Express, FastAPI, Gin, Spring Boot). `spec` names one file: commit it and
-   regenerate it when routes change.
+   Express, FastAPI, Gin, Spring Boot). Commit each spec and regenerate it
+   when its routes change.
+
 
 Before relying on a green check, read
 [RULES.md, "Support boundaries"](../rules/RULES.md#support-boundaries): a rule

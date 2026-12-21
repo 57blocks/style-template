@@ -13,14 +13,14 @@ GRADLE         = docker run --rm -v "$(CURDIR):/w" -v styletemplate-gradle:/home
 
 GATE = node tooling/scripts/gate.mjs
 # The project's layout, from rules/project.json (written by tooling/scripts/init.mjs):
-# which stacks it has, where their code is, its migrations. The API spec the lint
-# checks is there too: hand-written YAML, or JSON a generator exports (for example
-# @nestjs/swagger's document, written by a script before the check).
+# which stacks it has, where their code is, its migrations, its APIs (`apis`: each
+# spec with its contract tests). A spec is hand-written YAML, or JSON a generator
+# exports (for example @nestjs/swagger's document, written by a script before the
+# check). `make check-api SPEC=<file>` checks one of them alone.
 PROJECT     = node tooling/scripts/lib/project.mjs
 STACKS     ?= $(shell $(PROJECT) stacks)
 SOURCES    ?= $(shell $(PROJECT) sources)
 MIGRATIONS ?= $(shell $(PROJECT) migrations)
-SPEC       ?= $(shell $(PROJECT) spec)
 TEMPLATE    = $(shell $(PROJECT) template)
 
 .PHONY: rule review enforcement gate-check gate-verify gate-test-db test-gate check-protected fmt fmt-go fmt-python fmt-ts fmt-jvm check check-go check-python check-ts check-jvm check-sg check-db check-api check-jobs migrations-lock tests-lock db-up db-down test-db test-db-go test-db-python test-db-ts test-db-jvm verify verify-fast template-only
@@ -118,7 +118,7 @@ gate-verify:
 gate-test-db:
 	$(GATE) test-db
 test-gate:
-	node --test tooling/scripts/gate.test.mjs tooling/scripts/check-tests.test.mjs tooling/scripts/review.test.mjs tooling/scripts/rules.test.mjs tooling/scripts/agents-hook.test.mjs
+	node --test tooling/scripts/gate.test.mjs tooling/scripts/check-tests.test.mjs tooling/scripts/check-api-tests.test.mjs tooling/scripts/review.test.mjs tooling/scripts/rules.test.mjs tooling/scripts/agents-hook.test.mjs
 
 # In CI, on a pull request: lists the protected files it changes (CODEOWNERS
 # then requires the rules owners' review).

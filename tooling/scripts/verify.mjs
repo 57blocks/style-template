@@ -483,8 +483,8 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   const p2 = readJson(path.join(old, ".style/project.json"));
   if (r2.status !== 0 || !p2) problems.push(`init (existing): exited ${String(r2.status)}: ${r2.stderr.trim()}`);
   else {
-    const want = { stacks: ["ts"], sources: { ts: "svc/src" }, migrations: "svc/migrations", spec: "openapi.json" };
-    const got = { stacks: p2.stacks, sources: p2.sources, migrations: p2.migrations, spec: p2.spec };
+    const want = { stacks: ["ts"], sources: { ts: "svc/src" }, migrations: "svc/migrations", apis: [{ spec: "openapi.json", tests: {} }] };
+    const got = { stacks: p2.stacks, sources: p2.sources, migrations: p2.migrations, apis: p2.apis };
     if (JSON.stringify(got) !== JSON.stringify(want)) problems.push(`init (existing): detected ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
     if (top(old) !== [...before.split(","), ".claude", ".style"].sort().join(",")) problems.push(`init (existing): the top level is now ${top(old)}`);
     if (readdirSync(path.join(old, "svc/migrations")).join() !== "0001_init.sql") problems.push("init (existing): wrote into the migrations directory");
@@ -509,9 +509,15 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   mk("svc/migrations/audit/0001_audit.sql", "SELECT 1;\n");
   const mine = { "BE-016": { level: "warn", reason: "Our decision.", until: "2999-01-01" } };
   writeFileSync(path.join(old, ".style/levels.json"), JSON.stringify(mine));
+  // An older project.json: one spec and its tests, which upgrade turns into apis.
+  const olderProject = readJson(path.join(old, ".style/project.json"));
+  delete olderProject.apis;
+  writeFileSync(path.join(old, ".style/project.json"), JSON.stringify({ ...olderProject, spec: "openapi.json", tests: { ts: "svc/test" } }));
   const r3 = init(old, ["--upgrade"]);
   const p3 = readJson(path.join(old, ".style/project.json"));
   if (r3.status !== 0) problems.push(`init --upgrade: exited ${String(r3.status)}: ${r3.stderr.trim()}`);
+  if (JSON.stringify(p3?.apis) !== '[{"spec":"openapi.json","tests":{"ts":"svc/test"}}]' || "spec" in (p3 ?? {}) || "tests" in (p3 ?? {}))
+    problems.push(`init --upgrade: an older spec and tests became ${JSON.stringify({ apis: p3?.apis, spec: p3?.spec, tests: p3?.tests })}, want apis`);
   if (JSON.stringify(p3?.migrations) !== '["svc/migrations","svc/migrations/audit"]') problems.push(`init --upgrade: migrations are ${JSON.stringify(p3?.migrations)}`);
   if (existsSync(path.join(old, ".style/locks"))) problems.push("init --upgrade: locked a new migrations directory in a project that doesn't lock yet");
   // With --lock, init locks the migrations; upgrade then locks a new directory too.
@@ -552,6 +558,8 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   if (existsSync(path.join(legacy, "svc/migrations.lock")) || !existsSync(path.join(legacy, ".style/locks/svc/migrations.lock")))
     problems.push("init --upgrade (older layout): the lock didn't move into .style/locks/");
   if (JSON.stringify(readJson(path.join(legacy, ".style/levels.json"))?.["BE-016"]) !== JSON.stringify(mine["BE-016"])) problems.push("init --upgrade (older layout): lost the project's levels");
+  const p4 = readJson(path.join(legacy, ".style/project.json"));
+  if (JSON.stringify(p4?.apis) !== "[]" || "spec" in (p4 ?? {}) || "tests" in (p4 ?? {})) problems.push(`init --upgrade (older layout): no spec became ${JSON.stringify(p4?.apis)}, want apis: []`);
 }
 
 // No spec file: init says how to export one, naming the file that already builds it.

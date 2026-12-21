@@ -8,29 +8,42 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { configFile, lockFile, PROJECT } from "./context.mjs";
+import { configFile, configName, lockFile, PROJECT } from "./context.mjs";
 
 export { lockFile };
 
 // The spec lint names the JVM stack "java"; the Makefile and project.json say "jvm".
 export const LINT_STACK = { go: "go", python: "python", ts: "ts", jvm: "java" };
 
+// The older form of `apis`: one spec with its tests (`style upgrade` rewrites it).
+const OLD_API_FIELDS = ["spec", "tests"];
+
 export function loadProject() {
   const file = configFile("project.json");
   const p = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const old = OLD_API_FIELDS.filter((f) => f in p);
+  if (old.length > 0) {
+    console.error(`${configName("project.json")} has ${old.join(" and ")}, which the template now reads from \`apis\`: run \`style upgrade\`, which rewrites it.`);
+    process.exit(2);
+  }
   return {
     template: p.template === true,
     stacks: p.stacks ?? [],
     sources: p.sources ?? {},
-    tests: p.tests ?? {},
     testReports: p.testReports ?? {},
-    spec: p.spec ?? null,
+    // One entry per API: its spec and the directories of its contract tests,
+    // per stack ({} while it has none: the spec alone is checked).
+    apis: p.apis ?? [],
     migrations: p.migrations ?? null,
     jobs: p.jobs ?? null,
     jobsCode: p.jobsCode ?? [],
     layers: p.layers ?? {},
   };
 }
+
+// `apis` from the older `spec` and `tests`, for `style upgrade`: the one spec
+// (or none) with its tests.
+export const apisFromOld = (p) => [p.spec ?? []].flat().map((spec) => ({ spec, tests: p.tests ?? {} }));
 
 // Every source directory of the project's stacks (a stack may list several).
 export const sourceDirs = (p) => p.stacks.flatMap((s) => [p.sources[s] ?? []].flat());
