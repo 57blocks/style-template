@@ -79,7 +79,7 @@ npx 从一份临时副本运行 init，项目自己的依赖里不会多出任�
 
 ```bash
 npm run style -- upgrade           # the newest release
-npm run style -- upgrade 0.2.5     # or a given one
+npm run style -- upgrade 0.2.6     # or a given one
 npm run style -- upgrade --dry-run # only say where it would move
 ```
 
