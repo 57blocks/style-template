@@ -109,7 +109,7 @@ of date (docs/GUIDE.md, section 13).
 
 ```bash
 npm run style -- upgrade           # the newest release
-npm run style -- upgrade 0.2.4     # or a given one
+npm run style -- upgrade 0.2.5     # or a given one
 npm run style -- upgrade --dry-run # only say where it would move
 ```
 
