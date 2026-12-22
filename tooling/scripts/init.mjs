@@ -27,8 +27,8 @@
 // An existing project keeps its code, build and linters. Init detects its
 // stacks and source directories, its migrations directories and its API spec,
 // and measures. Migrations aren't locked (BE-007) unless --lock is given: a
-// project in development may still rewrite them; it runs `style lock` once
-// before its first release. Every rule stays
+// project in development may still rewrite them; it runs `style lock
+// --migrations` once before its first release. Every rule stays
 // at error: the report lists the rules with findings and the `style level`
 // command that would defer them (--grace-days sets its --for), and the
 // project decides.
@@ -374,8 +374,7 @@ DB             = STYLE_PROJECT=$(CURDIR) $(STYLE_PKG)/tooling/scripts/db.sh
 REPORTS        = $(CURDIR)/${DIR}/.gates/reports
 GO_TEST_TEXT   = node $(STYLE_PKG)/tooling/scripts/go-test-text.mjs
 
-.PHONY: fmt check test-db db-up db-down gate-check gate-test-db \\
-  migrations-lock tests-lock
+.PHONY: fmt check test-db db-up db-down gate-check gate-test-db lock
 
 fmt:
 ${block(`fmt-${stack}`)}check:
@@ -393,15 +392,11 @@ gate-check:
 gate-test-db:
 \t$(STYLE) gate test-db
 
-# In a change that adds a migration: record its checksum (BE-007) and commit
-# the lock with it. CI fails while the lock is out of date.
-migrations-lock:
+# Record what a change adds, and commit the locks with it: its migrations
+# (BE-007) and, after running them, its tests (BE-026). Adds only: a test that
+# no longer runs is a person's call (\`$(STYLE) lock --accept-removals\`).
+lock:
 \t$(STYLE) lock
-
-# After running the tests a change adds: record them (BE-026, adds only) and
-# commit the lock with the change. CI fails on a test that isn't recorded.
-tests-lock:
-\t$(STYLE) tests --update
 `;
 }
 
@@ -704,7 +699,7 @@ function installStyle() {
 const findings = (n) => `${String(n)} finding${n === 1 ? "" : "s"}`;
 
 function finishNew() {
-  if (lockNow) runScript("check-migrations", ["--update", "--all-rules"]);
+  if (lockNow) runScript("check-migrations", ["--update", "--start", "--all-rules"]);
   installStyle();
   const stack = JSON.parse(readFileSync(inTarget(`${DIR}/project.json`), "utf8")).stacks[0];
   const setup = { go: "", python: "(cd stacks/python && uv sync)", ts: "npm install", jvm: "(the JVM stack builds in Docker: no setup)" }[stack];
@@ -723,7 +718,7 @@ ${notes.map((n) => `note: ${n}`).join("\n")}`);
 function finishExisting() {
   const found = globalThis.found;
   // With --lock, every migration present now is applied history.
-  if (found.migrations && lockNow) runScript("check-migrations", ["--update", "--all-rules"]);
+  if (found.migrations && lockNow) runScript("check-migrations", ["--update", "--start", "--all-rules"]);
   installStyle();
   // Every rule starts at error: which to turn down, and why, is the project's
   // call. levels.json lists the failing rules at error with their counts, the
@@ -761,7 +756,7 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     `| Migrations | ${found.migrations ? `${list(found.migrations)} (${found.migrationCount === undefined ? "" : `${String(found.migrationCount)} `}${lockState(locked)})` : "none"} |`,
     `| API specs | ${found.apis.length ? found.apis.map((a) => `\`${a.spec}\``).join(", ") : "none found"} |`,
     "",
-    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`apis\` (one entry per API spec). Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${locked && by === "upgrade" ? `The migrations are locked (BE-007): a recorded migration never changes. \`${cmd().lock}\` records new ones.` : locked ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lock}\`.` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lock}\` once and add the lock step to CI (step 6); from then on a recorded migration never changes (BE-007).`}`,
+    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`apis\` (one entry per API spec). Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${locked && by === "upgrade" ? `The migrations are locked (BE-007): a recorded migration never changes. \`${cmd().lock}\` records new ones.` : locked ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lock} --migrations\` (or \`style upgrade\`).` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lock} --migrations\` once (step 6); from then on a recorded migration never changes (BE-007).`}`,
     "",
     "## Rule levels",
     "",
@@ -782,15 +777,15 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     `5. Compare your linter configs with the template's: ${refs}.`,
     locked
       ? `6. A change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}). To change a migration the branch already locked, drop its line from the lock and lock again.`
-      : `6. Before the first release, run \`${cmd().lock}\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}).`,
-    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   A change that adds tests runs them, then \`${cmd().run} tests --update\` (it only adds), and commits ${DIR}/locks/tests.lock with them; one that removes a test on purpose runs \`${cmd().run} tests --remove <id>\`, a reviewed edit of the lock. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().run} tests --ci\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
+      : `6. Before the first release, run \`${cmd().lock} --migrations\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}).`,
+    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   A change that adds tests runs them, then \`${cmd().lock}\` (it only adds), and commits ${DIR}/locks/tests.lock with them. A test removed on purpose leaves the lock through \`${cmd().lock} --accept-removals\`, after running its suite: a person's call, which the protect hook refuses to agents. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().lock} --ci\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
     ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
     "",
   ].join("\n");
   // The console gets plain text; the Markdown is for reading in the repo.
   const text = consoleText(
     [
-      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState(lockNow)})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lock}`]], ["API spec", found.apis.length ? found.apis.map((a) => a.spec) : ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
+      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState(lockNow)})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lock} --migrations`]], ["API spec", found.apis.length ? found.apis.map((a) => a.spec) : ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
       warned.length === 0
         ? ["Rule levels", [["", "no findings: every rule is at error"]]]
         : ["Findings", [["at error", warned.map(([id, n]) => `${id} (${String(n)})`).join(", ")]], `Listed at error in ${DIR}/levels.json, so the check fails until they are fixed or turned down. To defer some:\n  ${deferCommand(warned.map(([id]) => id))}`],
@@ -802,7 +797,7 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
       found.apis.length ? `add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"}` : `export the API spec to a file and list it in apis in ${DIR}/project.json (how, per service: ${DIR}/ADOPTION.md)`,
       lockNow
         ? `in each change that adds a migration: ${cmd().lock}, and commit the lock`
-        : `before the first release: ${cmd().lock}, then in each change that adds a migration`,
+        : `before the first release: ${cmd().lock} --migrations, then ${cmd().lock} in each change that adds one`,
       `make the tests write their reports and run ${cmd().run} tests after them (BE-026: ${DIR}/ADOPTION.md, step 7)`,
     ],
     `${DIR}/ADOPTION.md`,
@@ -810,8 +805,8 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
   return { en, text };
 }
 
-const lockState = (locked) => (locked ? "locked" : "not locked: run lock before the first release");
-// Where a project finds the CI that updates the locks, and the spec drift check.
+const lockState = (locked) => (locked ? "locked" : "not locked: run lock --migrations before the first release");
+// Where a project finds the CI that checks the locks, and the spec drift check.
 const CI_EXAMPLE = `a GitHub Actions example: ${DIR}/node_modules/${PKG_JSON.name}/docs/GUIDE.md, section 13`;
 const SPEC_DRIFT = `A spec generated from the code is committed too: CI regenerates it and fails when \`git status --porcelain\` lists it (changed, or new and not committed), which \`git diff\` alone misses (${CI_EXAMPLE}).`;
 
@@ -945,7 +940,7 @@ function finishUpgrade() {
   for (const r of removals) rmSync(inTarget(r), { recursive: true, force: true });
   // A project that locks already: new directories' migrations are history now.
   // Existing locks aren't touched.
-  if (locking) for (const d of added) runScript("check-migrations", [d, "--update", "--all-rules"]);
+  if (locking) for (const d of added) runScript("check-migrations", [d, "--update", "--start", "--all-rules"]);
   if (legacy || opt("source")) installStyle();
 
   // Only levels init wrote move; a person's are left alone.

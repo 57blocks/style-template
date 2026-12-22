@@ -281,9 +281,9 @@ missing from the spec, or without its roles, fails there.
      `VALIDATE` it in the next.
    - Make the migration safe to run again (`IF NOT EXISTS`, or a `DO` block).
 3. `make check-db`.
-4. Once the project locks (below), run `make migrations-lock` as the last
-   step of the change and commit the lock with the migration; CI fails on a
-   migration that isn't recorded (`style lock --ci`). From then on, any edit to it is a BE-007 finding.
+4. Once the project locks (below), run `style lock` (`make lock`) as the
+   last step of the change and commit the lock with the migration; CI fails
+   on a migration that isn't recorded (`style lock --ci`). From then on, any edit to it is a BE-007 finding.
    To change a migration this branch already locked, drop its line from the
    lock and lock again.
 
@@ -296,14 +296,14 @@ recorded in a lock, and only those. AGENTS.md tells agents the same.
   `init` doesn't lock unless given `--lock`, so migrations can still be
   rewritten, merged or renumbered. squawk checks every one of them (BE-006).
 - **Before the first release**: tidy the migrations (squash them if you like),
-  run `style lock` once and commit `.style/locks/`. Then add the lock check to
-  CI (section 13). From then on a recorded migration never
+  run `style lock --migrations` once and commit `.style/locks/`. CI checks the
+  locks from then on (section 13). From then on a recorded migration never
   changes: fix forward with a new one.
 - **An existing project already in production**: run `init --lock`, which locks
   the migrations present as the baseline.
 - **Unlocking**: `.style/locks/` is protected, so an agent can't. A person
   deletes `.style/locks/<dir>.lock` (or the entries to release) and commits it;
-  `style lock` records them again later. Do this only while no database outside
+  `style lock --migrations` records them again later. Do this only while no database outside
   development has run them.
 
 `tooling/scripts/db.sh` applies migrations in version order (`sort -V`). Any
@@ -492,7 +492,7 @@ The project then runs the installed template:
 |---|---|
 | `.style/node_modules/.bin/style check` | Every check: ast-grep rules, squawk on unlocked migrations, the migration lock, the spec lint, the jobs check |
 | `style gate check` | The same through the gate, for agents |
-| `style lock` | Record migrations: once before the first release, then in each change that adds one |
+| `style lock` | Record what a change adds: new migrations (`--migrations` starts locking them) and the tests that ran; `--accept-removals` takes out tests that no longer run (a person's call); `--ci` checks instead |
 | `style upgrade [version]` | Move to the newest (or given) release (below) |
 | `style rules [<id> ...]` | One rule and why; no id: where RULES.md and REVIEW.md are |
 
@@ -542,7 +542,7 @@ The project keeps its code, build and linters. Init:
    (golang-migrate) and Alembic revisions. Fix the file if it guessed wrong or
    missed something.
 2. Leaves the migrations unlocked, so a project in development can still
-   rewrite them; run `style lock` before the first release (section 7, "When
+   rewrite them; run `style lock --migrations` before the first release (section 7, "When
    to start locking"). With `--lock` it locks every migration present as the
    baseline instead, for a project already in production. It can't know about
    edits made before today; from then on a finding in a locked migration isn't
@@ -645,7 +645,7 @@ A suggested setup:
 |---|---|
 | Every pull request | `make check`, `make test-db` |
 | Pull requests that touch protected files | also `make verify`; `make check-protected` lists the files, and CODEOWNERS requires review |
-| Every pull request, after `make test-db` | `style tests --ci` and `style lock --ci`: every test and migration is recorded in the locks the change committed (BE-007, BE-026) |
+| Every pull request, after `make test-db` | `style lock --ci`: every test and migration is recorded in the locks the change committed, and every locked test ran (BE-007, BE-026) |
 
 A change brings its own lock updates, made locally: its new migrations and
 tests, and, as a reviewed edit, a test it removes on purpose. CI only checks.
@@ -656,7 +656,7 @@ no exception and every lock change is reviewed.
 
 A project set up by `init` on its own code runs the same steps with the
 `style` scripts. An example for GitHub Actions and npm (with pnpm:
-`pnpm style:install`, `pnpm style tests`; pin each action to a commit in your
+`pnpm style:install`, `pnpm style lock --ci`; pin each action to a commit in your
 own workflows):
 
 ```yaml
@@ -686,17 +686,17 @@ jobs:
       - run: npm test # each package writes its report to .style/.gates/reports/
       # The full run: every locked test ran, every test that ran is locked,
       # and every migration is recorded (a directory with no lock is skipped).
-      - run: npm run style -- tests --ci
       - run: npm run style -- lock --ci
 ```
 
 The locks are written on the developer's machine, in the change that needs
-them: after running the tests it adds, `style tests --update` records them
-(it only adds, and refuses while a locked test of a suite that ran is
-missing); a test removed on purpose comes out with `style tests --remove <id>`
-(or a whole file, package or class by its name); a new migration is recorded
-by `style lock`. A local run checks only the suites it ran, so running the
-affected tests is enough. Two branches that both add tests may conflict in
+them, by one command: after running the tests it touches, `style lock` records
+its new migrations and tests. It only adds, so an agent runs it too, and it
+refuses while a locked test of a suite that ran is missing or skipped. A test
+removed on purpose leaves the lock through `style lock --accept-removals`
+after its suite ran (or its file is gone): that loosens the check, so it is a
+person's call, and the protect hook refuses it to agents. A local run checks
+only the suites it ran, so running the affected tests is enough. Two branches that both add tests may conflict in
 `tests.lock`: keep both sides' lines.
 
 How each TypeScript runner writes its report, one file per package in
@@ -744,10 +744,9 @@ cut back to the project, so a test's id is the same on every machine.
 | `gate-check`, `gate-test-db`, `gate-verify` | The same through the gate, for agents |
 | `test-gate` | Tests of the gate itself |
 | `check-protected` | In a PR: list changed protected files (against the PR's target branch, else `origin/HEAD`; `BASE=<ref>` overrides) |
-| `migrations-lock` | In a change that adds a migration: record its checksum, and commit the lock |
+| `lock` | In a change: record its new migrations and, after they ran, its tests; commit the locks (BE-007, BE-026) |
 | `rule` | One rule and why: `make rule ID=BE-016` |
 | `review` | Before a PR: a brief for the review rules (REV-xxx) for a fresh-context reviewer; `BASE=<ref>` overrides the base |
-| `tests-lock` | After running new tests: add them to the lock, and commit it (BE-026) |
 | `style check`, `style gate`, `style lock`, `style tests`, `style review`, `style upgrade` | The same checks in a project set up by `init.mjs` (section 11) |
 
 ### 15.2 Spec extensions

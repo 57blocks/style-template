@@ -1,5 +1,5 @@
 {
-  "$comment": "Every test that runs, per stack (BE-026). A change that adds tests records them with `style tests --update`; one that removes a test on purpose takes it out with `style tests --remove <id>`, in a reviewed change.",
+  "$comment": "Every test that runs, per stack (BE-026). `style lock` adds the tests a change brings; a person takes out a test removed on purpose with `style lock --accept-removals`, in a reviewed change.",
   "go": [
     "example.com/styletemplate/internal/http::TestCreateOrderEndpointIdempotent",
     "example.com/styletemplate/internal/http::TestListOrdersEndpointPaging",

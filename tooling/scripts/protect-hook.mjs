@@ -54,6 +54,15 @@ if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) {
     );
     process.exit(2);
   }
+  // `style lock --accept-removals` takes tests out of the tests lock without
+  // naming it. Adding to a lock only tightens the check; taking out loosens it.
+  if (/--accept-removals\b/.test(cmd) && /\bstyle\b|check-tests/.test(cmd)) {
+    process.stderr.write(
+      "BLOCKED: --accept-removals takes tests out of the tests lock, which is protected. Removing a test is a person's " +
+        "call: restore the test, or tell the person which tests no longer run and why they should go.\n",
+    );
+    process.exit(2);
+  }
   if (WRITES.some((re) => re.test(cmd))) {
     for (const token of cmd.split(/[\s'"`;|&()<>=]+/).filter((t) => t.includes("/") || t.includes("."))) {
       const r = rel(token);

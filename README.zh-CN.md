@@ -20,7 +20,7 @@ npx github:57blocks/style-template#<tag> init
 
 npx 从一份临时副本运行 init，项目自己的依赖里不会多出任何东西。init 对新项目和已有项目都适用，和项目用哪个包管理器无关。对已有项目，它会识别技术栈、源码目录、迁移和 API spec，测量每条规则，然后写入 `.style/` 和一份报告 `.style/ADOPTION.md`。它会把 `.style/package.json` 固定到同一个 tag 并装在 `.style/` 里，之后项目就运行这一份（`style` 只从 `.style/node_modules` 运行）。
 
-迁移一开始不锁定：项目还在开发时，迁移仍然可以修改。第一次发布之前运行一次 `npm run style -- lock` 并提交 `.style/locks/`；此后已记录的迁移永远不再修改（BE-007），新增迁移没记进锁时，CI 的 `style lock --ci` 会失败。已经上线的项目运行 init 时改加 `--lock`，把现有的迁移锁定为基线。
+迁移一开始不锁定：项目还在开发时，迁移仍然可以修改。第一次发布之前运行一次 `npm run style -- lock --migrations` 并提交 `.style/locks/`；此后已记录的迁移永远不再修改（BE-007）。已经上线的项目运行 init 时改加 `--lock`，把现有的迁移锁定为基线。
 
 如果项目有 `package.json`，init 还会往里加三个 script（已有同名 script 时保留原样）：
 
@@ -44,9 +44,9 @@ npx 从一份临时副本运行 init，项目自己的依赖里不会多出任�
 | `style migrations` | 迁移锁：已记录的迁移不能再修改 |
 | `style api` | API spec lint（x- 扩展、要求的契约测试） |
 | `style jobs` | 定时任务及其入口 |
-| `style lock` | 记录迁移：第一次发布前运行一次，之后在每个新增迁移的改动里运行 |
+| `style lock` | 记录改动新增的东西：新迁移（BE-007）和跑过的测试（BE-026），锁随改动一起提交。`--migrations` 开始锁定迁移；`--accept-removals` 去掉不再运行的测试（人的决定）；`--ci` 只检查不写入 |
 | `style review [--base=<ref>]` | 评审规则（REV-xxx，`rules/REVIEW.zh-CN.md`）的简报，开 PR 前交给一个上下文全新的评审者 |
-| `style tests [--update \| --remove <id> \| --ci]` | BE-026：用测试锁核对这次跑过的测试；`--update` 追加新测试，`--remove` 有意删除测试（都要提交锁）；`--ci` 是 CI 的全量检查 |
+| `style tests` | BE-026：用测试锁核对这次跑过的测试 |
 | `style gate <name>` | 有重试上限的 gate，给 agent 用 |
 | `style level [ids level]` | 查看或设置规则级别：`style level BE-016 BE-024 warn --reason=… --for=90d`；`--baseline` 按当前的检查结果重新生成 |
 | `style init [dir]` | 接入项目 |
@@ -72,7 +72,7 @@ npx 从一份临时副本运行 init，项目自己的依赖里不会多出任�
 - run: npm run style:check
 ```
 
-（没有这些 script 时：先 `npm --prefix .style ci`，再 `.style/node_modules/.bin/style check`。）项目开始锁定迁移之后，新增迁移的改动运行 `npm run style -- lock`，把锁和迁移一起提交；新增测试同样用 `npm run style -- tests --update`。锁不是最新时 CI 会失败（docs/GUIDE.zh-CN.md 第 13 节）。
+（没有这些 script 时：先 `npm --prefix .style ci`，再 `.style/node_modules/.bin/style check`。）项目开始锁定迁移之后，新增迁移的改动运行 `npm run style -- lock`，把锁和迁移一起提交；新增的测试跑过之后，也用同一个命令记录。锁不是最新时 CI 会失败（docs/GUIDE.zh-CN.md 第 13 节）。
 
 ## 升级
 

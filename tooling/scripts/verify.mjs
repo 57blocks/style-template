@@ -456,6 +456,15 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   const ciFindings = checksumFindings(path.join(d, "migrations"), ["--ci"]);
   if (ciFindings.length !== 1 || !ciFindings[0].file.endsWith("0002_b.sql") || checksumFindings(path.join(d, "migrations")).length !== 0)
     problems.push(`check-migrations --ci: want one finding for the unrecorded 0002_b.sql and none without --ci, got ${JSON.stringify(ciFindings)}`);
+  // --update records new migrations only where a lock exists; --start begins one.
+  const fresh = mkdtempSync(path.join(tmpdir(), "unlocked-"));
+  mkdirSync(path.join(fresh, "migrations"));
+  writeFileSync(path.join(fresh, "migrations/0001_a.sql"), "SELECT 1;\n");
+  const upd = (...extra) => run("node", [path.join(ROOT, "tooling/scripts/check-migrations.mjs"), path.join(fresh, "migrations"), "--update", "--all-rules", ...extra]);
+  upd();
+  if (existsSync(path.join(fresh, "migrations.lock"))) problems.push("check-migrations --update: started locking a directory with no lock (that takes --start)");
+  upd("--start");
+  if (!existsSync(path.join(fresh, "migrations.lock"))) problems.push("check-migrations --update --start: didn't lock the directory");
 }
 
 // --upgrade adds a new migrations directory and keeps a person's levels, and
@@ -521,7 +530,7 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     if (top(old) !== [...before.split(","), ".claude", ".style"].sort().join(",")) problems.push(`init (existing): the top level is now ${top(old)}`);
     if (readdirSync(path.join(old, "svc/migrations")).join() !== "0001_init.sql") problems.push("init (existing): wrote into the migrations directory");
     if (existsSync(path.join(old, ".style/locks"))) problems.push("init (existing): locked the migrations without --lock");
-    if (!r2.stdout.includes("not locked: run lock before the first release")) problems.push("init (existing): doesn't say the migrations are not locked");
+    if (!r2.stdout.includes("not locked: run lock --migrations before the first release")) problems.push("init (existing): doesn't say the migrations are not locked");
     if (/^#|\|---|`/m.test(r2.stdout) || !r2.stdout.includes("Full report: .style/ADOPTION.md")) problems.push("init (existing): the console output is Markdown, or doesn't point at the report");
     // npm scripts join the project's package.json; one it already has is kept.
     const rootPkg = readFileSync(path.join(old, "package.json"), "utf8");
@@ -702,7 +711,9 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   if (level("NOPE-1", "warn", "--reason=x").status !== 2) problems.push("style level: an unknown rule id wasn't refused");
   const hook = (command) => spawnSync("node", [path.join(ROOT, "tooling/scripts/protect-hook.mjs")], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }), encoding: "utf8", env: { ...process.env, STYLE_RULE_CHANGE: "" } }).status;
   for (const c of ["npm run style -- level BE-002 off --reason=x", ".style/node_modules/.bin/style level BE-00* warn", "npm run style -- level --baseline"]) if (hook(c) !== 2) problems.push(`protect hook: let an agent run \`${c}\``);
-  for (const c of ["npm run style -- level", ".style/node_modules/.bin/style level --all", "npm run style:check"]) if (hook(c) !== 0) problems.push(`protect hook: refused \`${c}\``);
+  for (const c of ["npm run style -- level", ".style/node_modules/.bin/style level --all", "npm run style:check", "pnpm style lock", "npm run style -- lock --migrations", "pnpm style lock --ci"]) if (hook(c) !== 0) problems.push(`protect hook: refused \`${c}\``);
+  // Adding to the locks tightens the check; taking tests out is a person's call.
+  for (const c of ["pnpm style lock --accept-removals", "node tooling/scripts/check-tests.mjs --update --accept-removals"]) if (hook(c) !== 2) problems.push(`protect hook: let an agent run \`${c}\``);
 }
 
 // Findings for a person are grouped by rule, the fix said once; the gate's

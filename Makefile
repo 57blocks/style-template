@@ -33,7 +33,7 @@ TEMPLATE    = $(shell $(PROJECT) template)
   check check-go check-python check-ts check-jvm \
   check-sg check-db check-api check-jobs \
   db-up db-down test-db test-db-go test-db-python test-db-ts test-db-jvm \
-  migrations-lock tests-lock enforcement rule review check-protected \
+  lock enforcement rule review check-protected \
   gate-check gate-verify gate-test-db test-gate \
   verify verify-fast template-only
 
@@ -120,14 +120,11 @@ test-db-jvm:
 enforcement:
 	node tooling/scripts/enforcement.mjs
 
-# In a change that adds a migration: record its checksum (BE-007) and commit
-# the lock with it. CI fails while the lock is out of date.
-migrations-lock:
+# Record what a change adds, and commit the locks with it: its migrations
+# (BE-007) and, after running them, its tests (BE-026). Adds only: a test that
+# no longer runs is a person's call (`style lock --accept-removals`).
+lock:
 	node tooling/scripts/check-migrations.mjs --update
-
-# After running the tests a change adds: record them (BE-026, adds only) and
-# commit the lock with the change. CI fails on a test that isn't recorded.
-tests-lock:
 	node tooling/scripts/check-tests.mjs --update
 
 # The rules' self-test needs every stack's fixtures: it runs in the template,

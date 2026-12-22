@@ -213,18 +213,48 @@ test("--ci with no lock and no tests yet passes: a new project has nothing to lo
   assert.match(none.stderr, /no tests lock yet/);
 });
 
-test("--remove takes a test or a whole suite out of the lock, and refuses an unknown one", () => {
+test("--update refuses a removed test; --accept-removals takes it out and adds the new ones", () => {
   const dir = sandbox();
   check(dir, goReport(inPkg("p", "pass", "TestA"), inPkg("p", "pass", "TestB"), inPkg("q", "pass", "TestC")), "--update");
-  const run = (...ids) => spawnSync("node", [CHECK, `--lock=${path.join(dir, "tests.lock")}`, "--remove", ...ids], { encoding: "utf8" });
   const before = readFileSync(path.join(dir, "tests.lock"), "utf8");
-  const unknown = run("example.com/p::TestA", "example.com/nope::TestX");
-  assert.equal(unknown.status, 1);
+  const now = goReport(inPkg("p", "pass", "TestB"), inPkg("p", "pass", "TestNew"));
+  const refused = check(dir, now, "--update");
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /1 locked test\(s\) no longer run:\n {2}example\.com\/p: TestA\n.*style lock --accept-removals/s);
   assert.equal(readFileSync(path.join(dir, "tests.lock"), "utf8"), before);
-  assert.equal(run("example.com/p::TestA").status, 0);
-  assert.deepEqual(lock(dir).go, ["example.com/p::TestB", "example.com/q::TestC"]);
-  assert.equal(run("example.com/q").status, 0);
-  assert.deepEqual(lock(dir).go, ["example.com/p::TestB"]);
-  // The test that went is no longer a finding.
-  assert.equal(check(dir, goReport(inPkg("p", "pass", "TestB"))).code, 0);
+  // q didn't run: its test stays; p's TestA goes, TestNew joins.
+  const accepted = check(dir, now, "--update", "--accept-removals");
+  assert.equal(accepted.code, 0);
+  assert.match(accepted.stderr, /1 test\(s\) added, 1 removed:\n {2}- example\.com\/p::TestA/);
+  assert.deepEqual(lock(dir).go, ["example.com/p::TestB", "example.com/p::TestNew", "example.com/q::TestC"]);
+});
+
+test("--accept-removals never takes out a skipped test", () => {
+  const dir = sandbox();
+  check(dir, goReport(goEvent("pass", "TestA")), "--update");
+  const before = readFileSync(path.join(dir, "tests.lock"), "utf8");
+  assert.equal(check(dir, goReport(goEvent("skip", "TestA")), "--update", "--accept-removals").code, 1);
+  assert.equal(readFileSync(path.join(dir, "tests.lock"), "utf8"), before);
+});
+
+test("a test whose file is deleted counts as removed even though its suite didn't run", () => {
+  const dir = sandbox();
+  const lockFile = path.join(dir, "tests.lock");
+  writeFileSync(lockFile, JSON.stringify({ ts: ["test/gone.test.ts::a", "test/kept.test.ts::b"] }));
+  mkdirSync(path.join(dir, "test"));
+  writeFileSync(path.join(dir, "test/kept.test.ts"), "");
+  const xml = path.join(dir, "ts.xml");
+  writeFileSync(xml, '<testsuites><testsuite name="x"><testcase classname="test/other.test.ts" name="c"/></testsuite></testsuites>');
+  const run = (...extra) => spawnSync("node", [CHECK, `--lock=${lockFile}`, `--report=ts=${xml}`, "--all-rules", ...extra], { encoding: "utf8", cwd: dir, env: { ...process.env, STYLE_PROJECT: dir } });
+  const r = run("--update");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /test\/gone\.test\.ts \(file deleted\): a/);
+  assert.equal(run("--update", "--accept-removals").status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(lockFile, "utf8")).ts, ["test/kept.test.ts::b", "test/other.test.ts::c"]);
+});
+
+test("--update with no lock and no test run writes nothing", () => {
+  const dir = sandbox();
+  assert.equal(check(dir, "", "--update").code, 0);
+  assert.throws(() => readFileSync(path.join(dir, "tests.lock")));
 });

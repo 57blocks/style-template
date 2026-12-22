@@ -92,10 +92,11 @@ reviewer then sees.
   failed for it. A missing report means the tests didn't run, which the gate
   treats as infra. A locked test whose suite (file, package or class) didn't
   run is not checked locally, so a run of the tests a change touches is
-  enough. The change records its new tests (`make tests-lock`, `style tests
-  --update`, which only adds) and takes out a test it removes on purpose
-  (`style tests --remove <id>`, a reviewed change), and commits the lock.
-  CI's full run checks with `--ci`: every locked test ran, and every test that
+  enough. The change records its new tests with `style lock` (`make lock`),
+  which only adds, so an agent may run it, and commits the lock. A test
+  removed on purpose leaves the lock through `style lock --accept-removals`: a
+  person's call, which the protect hook refuses to agents. CI's full run
+  checks with `style lock --ci`: every locked test ran, and every test that
   ran is locked. A renamed test shows up as removed plus new: update the lock
   in the same change. In a project init set
   up around its own test commands, `.style/ADOPTION.md` (step 7) gives the flag

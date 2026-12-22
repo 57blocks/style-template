@@ -207,16 +207,16 @@ BE-020: listRegions with parent=eu as a caller covering [eu-west] returned 200 [
    - 加外键或检查约束分两步：一个迁移里加 `NOT VALID`，下一个迁移里 `VALIDATE`。
    - 让迁移可以重复执行（`IF NOT EXISTS` 或 `DO` 块）。
 3. `make check-db`。
-4. 项目开始锁定之后（见下文），在这次改动的最后一步运行 `make migrations-lock`，把锁和迁移一起提交；有迁移没被记录时 CI 会失败（`style lock --ci`）。此后任何对它的修改都会被报为 BE-007。要改本分支已经锁过的迁移，先从锁里删掉它那一行，再重新锁。
+4. 项目开始锁定之后（见下文），在这次改动的最后一步运行 `style lock`（`make lock`），把锁和迁移一起提交；有迁移没被记录时 CI 会失败（`style lock --ci`）。此后任何对它的修改都会被报为 BE-007。要改本分支已经锁过的迁移，先从锁里删掉它那一行，再重新锁。
 
 ### 什么时候开始锁定
 
 锁定决定了一个迁移是否算作历史：BE-007 只禁止修改锁文件里记录过的迁移。AGENTS.md 也是这样告诉 agent 的。
 
 - **开发阶段**（还没发布，数据库可以重建）：不锁定。`init` 默认不锁定，除非加 `--lock`，所以迁移仍然可以改写、合并或重新编号。squawk 会检查所有迁移（BE-006）。
-- **第一次发布之前**：整理迁移（可以压缩合并），运行一次 `style lock` 并提交 `.style/locks/`。然后在 CI 里加上锁检查（第 13 节）。此后已记录的迁移永远不再修改，有问题就新建迁移来修正。
+- **第一次发布之前**：整理迁移（可以压缩合并），运行一次 `style lock --migrations` 并提交 `.style/locks/`。此后 CI 会检查锁（第 13 节）。此后已记录的迁移永远不再修改，有问题就新建迁移来修正。
 - **已经上线的现有项目**：运行 `init --lock`，把现有的迁移锁定为基线。
-- **解锁**：`.style/locks/` 受保护，agent 改不了。由人删除 `.style/locks/<目录>.lock`（或其中要放开的条目）并提交；之后 `style lock` 会重新记录。只有在开发环境以外的数据库还没执行过这些迁移时才这样做。
+- **解锁**：`.style/locks/` 受保护，agent 改不了。由人删除 `.style/locks/<目录>.lock`（或其中要放开的条目）并提交；之后 `style lock --migrations` 会重新记录。只有在开发环境以外的数据库还没执行过这些迁移时才这样做。
 
 `tooling/scripts/db.sh` 按版本号顺序（`sort -V`）应用迁移。其他执行迁移的工具也必须这样，否则 `V10` 会排在 `V2` 前面执行。
 
@@ -320,7 +320,7 @@ node tooling/scripts/gate.mjs check --reset
 |---|---|
 | `.style/node_modules/.bin/style check` | 全部检查：ast-grep 规则、对未锁定迁移运行 squawk、迁移锁、spec lint、定时任务检查 |
 | `style gate check` | 同上，通过 gate 运行，供 agent 使用 |
-| `style lock` | 记录迁移：第一次发布前运行一次，之后在每个新增迁移的改动里运行 |
+| `style lock` | 记录改动新增的东西：新迁移（`--migrations` 开始锁定迁移）和跑过的测试；`--accept-removals` 去掉不再运行的测试（人的决定）；`--ci` 只检查 |
 | `style upgrade [version]` | 升级到最新（或指定）的版本（见下文） |
 | `style rules [<id> ...]` | 一条规则及其原因；不带编号时显示 RULES.md 和 REVIEW.md 在哪里 |
 
@@ -349,7 +349,7 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 项目保留自己的代码、构建和 linter。init 会：
 
 1. 探测技术栈及其源码目录（monorepo 里每个包都算，测试工程不算）、所有迁移目录（包括 `migrations/<数据库>/`）和所有 OpenAPI spec（每个 spec 是 `apis` 中的一项），写进 `.style/project.json`。技术栈靠这些文件识别：go.mod、pyproject.toml（或 Python 代码旁边的 setup.py / requirements.txt）、tsconfig.json、build.gradle(.kts) 或 pom.xml；纯 JavaScript 不在覆盖范围内。迁移靠文件名识别：`V1__x.sql`、`0001_x.sql`（`.ts`、`.js`、`.py`），要在带 `migration(s)` 的路径下或 Drizzle 的 journal 旁边；`<version>_x/migration.sql`（Prisma）；`0001_x.up.sql`（golang-migrate）；Alembic 的 revision。猜错了或者漏了就改这个文件。
-2. 不锁定迁移，开发中的项目仍然可以改写它们；第一次发布之前运行 `style lock`（见第 7 节"什么时候开始锁定"）。已经上线的项目加 `--lock`，把现有的全部迁移锁定为基线。今天之前的修改它无从得知；此后，已锁定迁移里的问题不再报告，因为它们无法修复。
+2. 不锁定迁移，开发中的项目仍然可以改写它们；第一次发布之前运行 `style lock --migrations`（见第 7 节"什么时候开始锁定"）。已经上线的项目加 `--lock`，把现有的全部迁移锁定为基线。今天之前的修改它无从得知；此后，已锁定迁移里的问题不再报告，因为它们无法修复。
 3. 测量，所有规则都保持 error：调低哪些规则、为什么调低，由项目自己决定。`.style/levels.json` 以 error 级别列出每条不通过的规则，附问题数，不带日期；报告给出调低它们的命令 `style level <ids> warn --reason=… --for=90d`（天数由 `--grace-days` 设置）。之后可以用 `style level --baseline` 按检查结果重新生成这份列表。
 4. 生成 `.style/ADOPTION.md`（只有英文版）：发现了什么、哪些规则有问题，以及需要人来完成的事：spec 的 `x-` 扩展、有了契约测试之后在 `project.json` 里设置每个 API 的 `tests`、对照 linter 配置、接入 CI。如果项目的 `.gitignore` 忽略了 `.claude/settings.json`，它也会指出来，因为这样 hook 只在一台机器上生效；如果没有任何文件匹配 BE-001 和 BE-005 的 handler glob，它也会提示：请在 `project.json` 的 `layers.handlers` 里列出你们的 handler（见 RULES.zh-CN.md 的"Node 库"一节）。没有 spec 文件时，它会按每个服务的框架说明怎么导出：如果 Nest 的 `SwaggerModule` 已经在生成 spec，就指出是哪个文件、哪个路由返回 JSON；否则说明怎么加上（NestJS、Fastify、Express、FastAPI、Gin、Spring Boot）。提交每个 spec，它的路由变化时重新生成；由代码生成的 spec 要在 CI 里检查它和代码一致（见第 13 节）。针对 BE-026，它还会说明每个技术栈的测试怎么输出报告。TypeScript 的报告放在一个目录 `.style/.gates/reports/ts/` 里，每个包一个文件：monorepo 里的包各自运行测试，测试框架也常常不同。它会列出每个有 test script 的包和它的测试框架：Vitest 用自带的 junit reporter，Jest 用模板提供的 reporter（`tooling/reporters/jest-junit.cjs`，Jest 没有内置的），`node --test` 用它的 junit reporter；测试是普通脚本的，会提示迁移到 `node:test`。
 
@@ -388,13 +388,13 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 |---|---|
 | 每个 pull request | `make check`、`make test-db` |
 | 改动了受保护文件的 pull request | 额外运行 `make verify`；`make check-protected` 列出改动的受保护文件，CODEOWNERS 要求审核 |
-| 每个 pull request，`make test-db` 之后 | `style tests --ci` 和 `style lock --ci`：每个测试和迁移都记录在改动提交的锁里（BE-007、BE-026） |
+| 每个 pull request，`make test-db` 之后 | `style lock --ci`：每个测试和迁移都记录在改动提交的锁里，锁里的每个测试都跑了（BE-007、BE-026） |
 
 每个改动在本地自己带上锁的更新：新增的迁移和测试，以及有意删除的测试（作为一次经过评审的修改）。CI 只做检查。合并后没有任何东西写入默认分支，所以 branch protection 不需要开例外，每一次锁的变化都经过评审。
 
 ### 有自己构建方式的项目
 
-用 `init` 接入自己代码的项目，用 `style` 系列 script 执行同样的步骤。下面是 GitHub Actions 加 npm 的示例（pnpm 写成 `pnpm style:install`、`pnpm style tests`；在你们自己的 workflow 里，把每个 action 固定到具体的 commit）：
+用 `init` 接入自己代码的项目，用 `style` 系列 script 执行同样的步骤。下面是 GitHub Actions 加 npm 的示例（pnpm 写成 `pnpm style:install`、`pnpm style lock --ci`；在你们自己的 workflow 里，把每个 action 固定到具体的 commit）：
 
 ```yaml
 jobs:
@@ -423,11 +423,10 @@ jobs:
       - run: npm test # each package writes its report to .style/.gates/reports/
       # The full run: every locked test ran, every test that ran is locked,
       # and every migration is recorded (a directory with no lock is skipped).
-      - run: npm run style -- tests --ci
       - run: npm run style -- lock --ci
 ```
 
-锁在开发者自己的机器上、在需要它的那个改动里生成：跑完新增的测试后，`style tests --update` 把它们记进锁（只追加；本次跑过的测试套件里如果少了已锁定的测试，它会拒绝写入）；有意删除的测试用 `style tests --remove <id>` 去掉（也可以按文件、包或类的名字整体去掉）；新迁移用 `style lock` 记录。本地运行只检查这次跑过的测试套件，所以跑受影响的测试就够了。两个分支都新增了测试时，`tests.lock` 可能冲突：两边的行都保留即可。
+锁在开发者自己的机器上、在需要它的那个改动里用一个命令生成：跑完改动涉及的测试后，`style lock` 记录新迁移和新测试。它只追加，所以 agent 也可以运行；本次跑过的测试套件里如果少了已锁定的测试，或有测试被跳过，它会拒绝写入。有意删除的测试，要在它所在的套件跑过之后（或者文件已经删掉），通过 `style lock --accept-removals` 从锁里去掉：这会放松检查，所以是人的决定，protect hook 不允许 agent 运行它。本地运行只检查这次跑过的测试套件，所以跑受影响的测试就够了。两个分支都新增了测试时，`tests.lock` 可能冲突：两边的行都保留即可。
 
 各个 TypeScript 测试框架怎么输出报告，每个包一个文件，放在 `.style/.gates/reports/ts/` 里（路径相对于包所在的目录）：
 
@@ -472,10 +471,9 @@ jobs:
 | `gate-check`、`gate-test-db`、`gate-verify` | 同上，通过 gate 运行，供 agent 使用 |
 | `test-gate` | gate 自身的测试 |
 | `check-protected` | 在 PR 中列出改动的受保护文件（对比 PR 的目标分支，没有时对比 `origin/HEAD`；可用 `BASE=<ref>` 指定） |
-| `migrations-lock` | 在新增迁移的改动里记录它的校验和，并提交锁 |
+| `lock` | 在改动里记录新迁移，以及跑过的新测试，并提交锁（BE-007、BE-026） |
 | `rule` | 一条规则及其原因：`make rule ID=BE-016` |
 | `review` | 开 PR 前：给上下文全新的评审者看的评审规则（REV-xxx）简报；`BASE=<ref>` 指定基准分支 |
-| `tests-lock` | 跑完新增的测试后：把它们加进锁，并提交（BE-026） |
 | `style check`、`style gate`、`style lock`、`style tests`、`style review`、`style upgrade` | 由 `init.mjs` 接入的项目里的同一组检查（见第 11 节） |
 
 ### 15.2 Spec 扩展

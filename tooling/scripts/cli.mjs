@@ -6,13 +6,15 @@
 //                                one check: ast-grep rules, squawk on unlocked
 //                                migrations, the migration lock (BE-007), the
 //                                spec lint, the jobs check
-//   style lock [--ci]            record new migrations (commit the lock with them);
-//                                --ci: fail if a migration isn't recorded
-//   style tests [--update | --remove <id>... | --ci]
-//                                BE-026: the last test run against the tests lock;
-//                                --update adds the tests that ran, --remove takes
-//                                tests out on purpose (commit the lock either way);
-//                                --ci: the full run, every test locked and run
+//   style lock                   record what the change adds: new migrations in
+//                                the directories already locked (BE-007), and
+//                                the tests that ran (BE-026); commit the locks
+//     --migrations               also start locking directories with no lock yet
+//     --accept-removals          also take out tests that no longer run: a
+//                                person's call, refused to agents by the hook
+//     --ci                       write nothing; fail if a migration or a test
+//                                that ran isn't recorded, or a locked test didn't run
+//   style tests                  BE-026: the last test run against the tests lock
 //   style review [--base=<ref>]  a brief for the REV-xxx review rules (rules/REVIEW.md),
 //                                to hand to a reviewer with a fresh context
 //   style gate <name>            a gate with bounded retries, for agents
@@ -48,7 +50,7 @@ if (cmd === "check" && (linesFormat(rest) || rest.includes("--json"))) {
   status = 0;
   for (const name of Object.values(CHECKS)) status = Math.max(status, run(name, rest));
 } else if (cmd === "check") status = checkGrouped(); else if (CHECKS[cmd]) status = run(CHECKS[cmd], rest);
-else if (cmd === "lock") status = run("check-migrations", rest.includes("--ci") ? rest : ["--update", ...rest]);
+else if (cmd === "lock") status = lock(rest);
 else if (cmd === "tests") status = run("check-tests", rest);
 else if (cmd === "review") status = run("review", rest);
 else if (cmd === "gate") status = run("gate", rest);
@@ -85,4 +87,13 @@ function checkGrouped() {
   }
   console.error(formatGrouped(findings, { until: untilOf(loadLevels(rest).levels), skipped }));
   return Math.max(worst, findings.some((f) => f.level !== "warn") ? 1 : 0);
+}
+
+// style lock: both locks, one command. --ci checks them instead.
+function lock(args) {
+  const pass = args.filter((a) => !["--migrations", "--accept-removals", "--ci"].includes(a));
+  if (args.includes("--ci")) return Math.max(run("check-migrations", ["--ci", ...pass]), run("check-tests", ["--ci", ...pass]));
+  const migrations = run("check-migrations", ["--update", ...(args.includes("--migrations") ? ["--start"] : []), ...pass]);
+  const tests = run("check-tests", ["--update", ...(args.includes("--accept-removals") ? ["--accept-removals"] : []), ...pass]);
+  return Math.max(migrations, tests);
 }
