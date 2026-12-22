@@ -771,14 +771,16 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     "## Left for a person",
     "",
     `1. Commit ${DIR}/ with its package-lock.json. In CI, and after a fresh clone, run \`${cmd().install}\`${by === "init" ? " (init already installed it here)" : ""}, then \`${cmd().check}\` in CI. ${DIR}/node_modules isn't committed, and until it is installed \`style\` doesn't run and the agents' protect hook (.claude/settings.json) reports an error on every edit. Add the step to the project's setup instructions (README or CONTRIBUTING), for example:\n\n   \`\`\`bash\n   ${cmd().install}   # the backend rules (.style/), after every fresh clone\n   \`\`\``,
-    `2. Fix the findings, or turn a rule down for now with \`${cmd().run} level <id> warn --reason=…\` (a reviewed decision). \`${cmd().run} level\` lists what is turned down; \`${cmd().run} level <id> error\` sets a rule back.`,
+    warned.length === 0
+      ? `2. Every rule passes today. When one fails later, fix it, or turn it down for now with \`${cmd().run} level <id> warn --reason=…\` (a reviewed decision).`
+      : `2. Fix the findings, or turn a rule down for now with \`${cmd().run} level <id> warn --reason=…\` (a reviewed decision). \`${cmd().run} level\` lists what is turned down; \`${cmd().run} level <id> error\` sets a rule back.`,
     found.apis.length ? `3. Add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"} (x-roles, x-list, idempotency…): the spec lint lists what is missing. ${SPEC_DRIFT}` : `3. Export each API's spec to a file, commit it, and list it in \`apis\` in ${DIR}/project.json; then add its x- extensions. ${SPEC_DRIFT}${found.specHelp.length ? found.specHelp.map((h) => `\n   - \`${h.dir}\`: ${h.en}`).join("") : ""}`,
     `4. When you write contract tests, set each API's \`tests\` in \`apis\` in ${DIR}/project.json (its test directory per stack) so the spec lint asks for them.`,
     `5. Compare your linter configs with the template's: ${refs}.`,
     locked
       ? `6. A change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}). To change a migration the branch already locked, drop its line from the lock and lock again.`
       : `6. Before the first release, run \`${cmd().lock} --migrations\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}).`,
-    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   A change that adds tests runs them, then \`${cmd().lock}\` (it only adds), and commits ${DIR}/locks/tests.lock with them. A test removed on purpose leaves the lock through \`${cmd().lock} --accept-removals\`, after running its suite: a person's call, which the protect hook refuses to agents. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().lock} --ci\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
+    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   Then run the tests and \`${cmd().lock}\`: the first run writes ${DIR}/locks/tests.lock; commit it. From then on a change that adds tests runs them, then \`${cmd().lock}\` (it only adds), and commits ${DIR}/locks/tests.lock with them. A test removed on purpose leaves the lock through \`${cmd().lock} --accept-removals\`, after running its suite: a person's call, which the protect hook refuses to agents. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().lock} --ci\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
     ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
     "",
   ].join("\n");
@@ -792,13 +794,13 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     ],
     [
       install ? `commit ${DIR}/ with its package-lock.json (already installed here)` : `npm --prefix ${DIR} install (writes package-lock.json), then commit ${DIR}/ with it`,
-      `in CI and after a fresh clone: ${cmd().install}, then ${cmd().check}`,
-      `fix the findings, or turn rules down with ${cmd().run} level (a reason is required)`,
+      `after a fresh clone: ${cmd().install}; in CI also ${cmd().check}, and after the tests ${cmd().lock} --ci`,
+      ...(warned.length ? [`fix the findings, or turn rules down with ${cmd().run} level (a reason is required)`] : []),
       found.apis.length ? `add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"}` : `export the API spec to a file and list it in apis in ${DIR}/project.json (how, per service: ${DIR}/ADOPTION.md)`,
       lockNow
         ? `in each change that adds a migration: ${cmd().lock}, and commit the lock`
         : `before the first release: ${cmd().lock} --migrations, then ${cmd().lock} in each change that adds one`,
-      `make the tests write their reports and run ${cmd().run} tests after them (BE-026: ${DIR}/ADOPTION.md, step 7)`,
+      `make the tests write their reports, run them, then ${cmd().lock} to record them in ${DIR}/locks/tests.lock (BE-026: ${DIR}/ADOPTION.md, step 7)`,
     ],
     `${DIR}/ADOPTION.md`,
   );

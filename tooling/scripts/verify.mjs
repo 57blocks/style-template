@@ -612,6 +612,12 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   const lockedAdoption = existsSync(path.join(locked, ".style/ADOPTION.md")) ? readFileSync(path.join(locked, ".style/ADOPTION.md"), "utf8") : "";
   if (!lockedAdoption.includes("`pnpm style lock`") || !lockedAdoption.includes("`pnpm style:install`") || lockedAdoption.includes("npm run style"))
     problems.push("init (pnpm): ADOPTION.md doesn't give the commands as pnpm runs them");
+  // A project with no findings isn't told to fix them; CI's lock check and the
+  // first tests lock are named, in the console and in the report.
+  if (!lockedAdoption.includes("2. Every rule passes today") || rl.stdout.includes("fix the findings"))
+    problems.push("init (no findings): the report or the console still says to fix findings");
+  if (!rl.stdout.includes("pnpm style lock --ci") || !rl.stdout.includes("then pnpm style lock to record them") || !lockedAdoption.includes("the first run writes .style/locks/tests.lock"))
+    problems.push("init: the console or ADOPTION.md doesn't say CI runs lock --ci, or how the first tests lock is written");
   if (rl.status !== 0 || !existsSync(path.join(locked, ".style/locks/svc/migrations.lock"))) problems.push(`init --lock: didn't lock the migrations (exit ${String(rl.status)}): ${rl.stderr.trim()}`);
   lk2("svc/migrations/audit/0001_audit.sql", "SELECT 1;\n");
   init(locked, ["--upgrade"]);
