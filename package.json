@@ -1,6 +1,6 @@
 {
   "name": "style-template",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Code rules for AI-written backend code, with checks a project runs: `style check`.",
   "private": true,
   "type": "module",
