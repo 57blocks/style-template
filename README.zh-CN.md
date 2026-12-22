@@ -9,28 +9,18 @@
 - **渐进接入：** 所有规则一开始都是 `error`。init 会把已有项目不通过的规则以 `error` 级别列进 `levels.json`，附问题数；用 `style level` 可以把其中一部分调成 `warn` 或 `off`，每条都附理由和可选的到期日：调低哪些由项目自己决定。
 - **不打扰项目：** 所有内容都放在一个 `.style/` 目录里，模板作为固定版本的依赖。项目自己的代码、构建和 linter 保持原样。
 
-## 安装
-
-从 git 安装，固定一个 tag：
-
-```bash
-npm install -D github:57blocks/style-template#<tag>
-```
-
-仓库是私有的：安装的机器（以及 CI）需要有它的读权限。
-
 ## 快速开始
 
-在项目根目录：
+在项目根目录，指定本仓库的一个 tag（仓库是公开的，不需要凭据）：
 
 ```bash
-npx style init --dry-run   # what it found and what it would write
-npx style init
+npx github:57blocks/style-template#<tag> init --dry-run   # what it found and what it would write
+npx github:57blocks/style-template#<tag> init
 ```
 
-init 对新项目和已有项目都适用。对已有项目，它会识别技术栈、源码目录、迁移和 API spec，测量每条规则，然后写入 `.style/` 和一份报告 `.style/ADOPTION.md`。它会把 `.style/package.json` 的依赖固定为你安装时用的地址，并装在 `.style/` 里；之后请删掉根目录的这个依赖（报告里给出了删除命令）：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。
+npx 从一份临时副本运行 init，项目自己的依赖里不会多出任何东西。init 对新项目和已有项目都适用，和项目用哪个包管理器无关。对已有项目，它会识别技术栈、源码目录、迁移和 API spec，测量每条规则，然后写入 `.style/` 和一份报告 `.style/ADOPTION.md`。它会把 `.style/package.json` 固定到同一个 tag 并装在 `.style/` 里，之后项目就运行这一份（`style` 只从 `.style/node_modules` 运行）。
 
-迁移一开始不锁定：项目还在开发时，迁移仍然可以修改。第一次发布之前运行一次 `npm run style -- lock`，并在 CI 里加上锁定步骤（见下文）；此后已记录的迁移永远不再修改（BE-007）。已经上线的项目改用 `npx style init --lock`，把现有的迁移锁定为基线。
+迁移一开始不锁定：项目还在开发时，迁移仍然可以修改。第一次发布之前运行一次 `npm run style -- lock` 并提交 `.style/locks/`；此后已记录的迁移永远不再修改（BE-007），新增迁移没记进锁时，CI 的 `style lock --ci` 会失败。已经上线的项目运行 init 时改加 `--lock`，把现有的迁移锁定为基线。
 
 如果项目有 `package.json`，init 还会往里加三个 script（已有同名 script 时保留原样）：
 

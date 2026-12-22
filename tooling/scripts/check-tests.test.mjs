@@ -199,10 +199,18 @@ test("--ci: a test that runs but isn't locked is a finding", () => {
   assert.equal(check(dir, goReport(goEvent("pass", "TestA"), goEvent("pass", "TestNew"))).code, 0);
 });
 
-test("--ci with no lock fails: the lock is part of the change", () => {
+test("--ci with no lock fails once a test runs: the lock is part of the change", () => {
   const r = check(sandbox(), goReport(goEvent("pass", "TestA")), "--ci");
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /no tests lock yet/);
+  assert.match(r.stderr, /tests ran but there is no tests lock/);
+});
+
+test("--ci with no lock and no tests yet passes: a new project has nothing to lock", () => {
+  const dir = sandbox();
+  assert.equal(check(dir, "", "--ci").code, 0);
+  const none = spawnSync("node", [CHECK, `--lock=${path.join(dir, "tests.lock")}`, `--report=go=${path.join(dir, "missing.jsonl")}`, "--ci"], { encoding: "utf8" });
+  assert.equal(none.status, 0);
+  assert.match(none.stderr, /no tests lock yet/);
 });
 
 test("--remove takes a test or a whole suite out of the lock, and refuses an unknown one", () => {

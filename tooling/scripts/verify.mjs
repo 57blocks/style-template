@@ -535,6 +535,8 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     if (dep !== gitSpec) problems.push(`init (existing): .style/package.json depends on ${String(dep)}, not the project's ${gitSpec}`);
     // The root dependency only bootstrapped init: the report says to remove it.
     const adoption = readFileSync(path.join(old, ".style/ADOPTION.md"), "utf8");
+    if (!adoption.includes("npm run style:install   # the backend rules (.style/), after every fresh clone"))
+      problems.push("init (existing): ADOPTION.md doesn't give the setup step for a fresh clone");
     if (!adoption.includes(`package.json still has ${tplName} in devDependencies`) || !adoption.includes(`npm uninstall ${tplName}`))
       problems.push("init (existing): ADOPTION.md doesn't say to remove the root dependency on the template");
     // TypeScript test reports: a directory, one file per package, with the

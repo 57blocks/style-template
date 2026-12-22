@@ -61,8 +61,15 @@ const reportPaths = given.length
   : Object.fromEntries(Object.entries(loadProject().testReports).map(([stack, p]) => [stack, Array.isArray(p) ? p.map((q) => path.join(PROJECT.root, q)) : path.join(PROJECT.root, p)]));
 
 if (!lock && !update) {
-  console.error(`check-tests: no tests lock yet; nothing to check. Record one with ${hint("--update")} after a full test run.`);
-  process.exit(ci ? 1 : 0);
+  // A project with no tests yet has nothing to lock: --ci passes until the
+  // first test runs, and from then on the change that added it must record it.
+  const anyRan = Object.values(reportPaths).some((at) => (readReports(at, PROJECT.root) ?? []).some((t) => t.status === "run"));
+  if (ci && anyRan) {
+    console.error(`check-tests: tests ran but there is no tests lock. Record it with ${hint("--update")} after a full test run, and commit it.`);
+    process.exit(1);
+  }
+  console.error(`check-tests: no tests lock yet; nothing to check.${anyRan ? ` Record one with ${hint("--update")} after a full test run.` : ""}`);
+  process.exit(0);
 }
 const stacks = [...new Set([...Object.keys(lock ?? {}).filter((k) => !k.startsWith("$")), ...Object.keys(reportPaths)])].sort();
 if (stacks.length === 0) {

@@ -19,35 +19,29 @@ prove it fires, so a rule that silently stops working fails the template's own C
 - **Out of the way:** everything lives in one `.style/` directory, with the template
   as a pinned dependency. Your code, build and linters are left as they are.
 
-## Install
-
-The package is installed from git. Pin a tag:
-
-```bash
-npm install -D github:57blocks/style-template#<tag>
-```
-
-The repository is private: the machine (and CI) needs read access to it.
-
 ## Quick start
 
-In the project root:
+In the project root, with a tag of this repository (it is public: no
+credentials needed):
 
 ```bash
-npx style init --dry-run   # what it found and what it would write
-npx style init
+npx github:57blocks/style-template#<tag> init --dry-run   # what it found and what it would write
+npx github:57blocks/style-template#<tag> init
 ```
 
-Init works on new and existing projects. For an existing one it detects the stacks,
-source directories, migrations and API spec, measures every rule, and writes `.style/` plus a report,
-`.style/ADOPTION.md`. It pins `.style/package.json` to the spec you installed with
-and installs it there; then remove the root dependency (the report gives the
-command): `style` runs only from `.style/node_modules` and refuses any other copy.
+npx runs init from a temporary copy; nothing joins the project's own
+dependencies. Init works on new and existing projects, whatever their package
+manager. For an existing one it detects the stacks, source directories,
+migrations and API spec, measures every rule, and writes `.style/` plus a
+report, `.style/ADOPTION.md`. It pins `.style/package.json` to the same tag and
+installs it there: from then on the project runs that copy (`style` runs only
+from `.style/node_modules`).
 
 Migrations are not locked at first: while a project is in development they may
-still change. Before the first release, run `npm run style -- lock` once and add
-the lock step to CI (below); from then on a recorded migration never changes
-(BE-007). A project already in production runs `npx style init --lock` instead,
+still change. Before the first release, run `npm run style -- lock` once and
+commit `.style/locks/`; from then on a recorded migration never changes
+(BE-007), and CI's `style lock --ci` fails on a new one the change didn't
+record. A project already in production runs init with `--lock` instead,
 which locks today's migrations as the baseline.
 
 Init also adds three scripts to the project's `package.json`, when it has one

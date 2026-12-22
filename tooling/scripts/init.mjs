@@ -71,9 +71,10 @@ const graceDays = Number(opt("grace-days", "90"));
 const STACK_NAMES = ["go", "python", "ts", "jvm"];
 const DIR = ".style";
 const PKG_JSON = JSON.parse(readFileSync(path.join(TEMPLATE, "package.json"), "utf8"));
-// Where .style/package.json gets the template from: --source, else the spec the
-// project already installed it with (`npm install -D github:<org>/style-template#vX`
-// then `npx style init`), else this checkout, which works on this machine only.
+// Where .style/package.json gets the template from: --source, else the spec
+// init was run from (`npx github:<org>/style-template#vX init`: npx's own
+// package.json records it), or the one the project installed it with, else this
+// checkout, which works on this machine only.
 const SOURCE = opt("source") ?? installedSpec() ?? `file:${TEMPLATE}`;
 
 // A package doesn't know where it was installed from; the package.json that
@@ -774,7 +775,7 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     "",
     "## Left for a person",
     "",
-    `1. Commit ${DIR}/ with its package-lock.json. In CI, and after a fresh clone, run \`${cmd().install}\`${by === "init" ? " (init already installed it here)" : ""}, then \`${cmd().check}\` in CI.`,
+    `1. Commit ${DIR}/ with its package-lock.json. In CI, and after a fresh clone, run \`${cmd().install}\`${by === "init" ? " (init already installed it here)" : ""}, then \`${cmd().check}\` in CI. ${DIR}/node_modules isn't committed, and until it is installed \`style\` doesn't run and the agents' protect hook (.claude/settings.json) reports an error on every edit. Add the step to the project's setup instructions (README or CONTRIBUTING), for example:\n\n   \`\`\`bash\n   ${cmd().install}   # the backend rules (.style/), after every fresh clone\n   \`\`\``,
     `2. Fix the findings, or turn a rule down for now with \`${cmd().run} level <id> warn --reason=…\` (a reviewed decision). \`${cmd().run} level\` lists what is turned down; \`${cmd().run} level <id> error\` sets a rule back.`,
     found.apis.length ? `3. Add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"} (x-roles, x-list, idempotency…): the spec lint lists what is missing. ${SPEC_DRIFT}` : `3. Export each API's spec to a file, commit it, and list it in \`apis\` in ${DIR}/project.json; then add its x- extensions. ${SPEC_DRIFT}${found.specHelp.length ? found.specHelp.map((h) => `\n   - \`${h.dir}\`: ${h.en}`).join("") : ""}`,
     `4. When you write contract tests, set each API's \`tests\` in \`apis\` in ${DIR}/project.json (its test directory per stack) so the spec lint asks for them.`,
