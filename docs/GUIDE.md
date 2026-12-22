@@ -282,8 +282,8 @@ missing from the spec, or without its roles, fails there.
    - Make the migration safe to run again (`IF NOT EXISTS`, or a `DO` block).
 3. `make check-db`.
 4. Once the project locks (below), run `make migrations-lock` as the last
-   step of the change and commit the lock with the migration; CI fails while
-   the lock is out of date. From then on, any edit to it is a BE-007 finding.
+   step of the change and commit the lock with the migration; CI fails on a
+   migration that isn't recorded (`style lock --ci`). From then on, any edit to it is a BE-007 finding.
    To change a migration this branch already locked, drop its line from the
    lock and lock again.
 
@@ -645,12 +645,12 @@ A suggested setup:
 |---|---|
 | Every pull request | `make check`, `make test-db` |
 | Pull requests that touch protected files | also `make verify`; `make check-protected` lists the files, and CODEOWNERS requires review |
-| Every pull request, after `make test-db` | `make migrations-lock` (once the project locks: section 7) and `make tests-lock`, then fail if `git status` shows a change in the locks (BE-007, BE-026) |
+| Every pull request, after `make test-db` | `style tests --ci` and `style lock --ci`: every test and migration is recorded in the locks the change committed (BE-007, BE-026) |
 
-A change brings its own lock updates: its new migrations and tests, and, as a
-reviewed edit, a test it removes on purpose. Nothing writes to the default
-branch after a merge, so branch protection needs no exception and every lock
-change is reviewed.
+A change brings its own lock updates, made locally: its new migrations and
+tests, and, as a reviewed edit, a test it removes on purpose. CI only checks.
+Nothing writes to the default branch after a merge, so branch protection needs
+no exception and every lock change is reviewed.
 
 ### A project with its own build
 
@@ -684,35 +684,20 @@ jobs:
           fi
       - run: npm run style:check
       - run: npm test # each package writes its report to .style/.gates/reports/
-      - run: npm run style -- tests
-      # Leave out `npm run style -- lock` while the project doesn't lock
-      # its migrations yet (section 7).
-      - name: Check the style rule locks are up to date
-        run: |
-          npm run style -- lock
-          npm run style -- tests --update
-          changed=$(git status --porcelain -- .style/locks)
-          if [ -n "$changed" ]; then
-            echo "$changed"
-            git diff -- .style/locks
-            echo "::error::The style rule locks are out of date. Download the style-locks artifact of this run, copy it over .style/locks/ and commit it."
-            exit 1
-          fi
-      - name: Keep the updated locks
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: style-locks
-          path: .style/locks/
-          include-hidden-files: true # .style/ is hidden: skipped without it
-          if-no-files-found: ignore
+      # The full run: every locked test ran, every test that ran is locked,
+      # and every migration is recorded (a directory with no lock is skipped).
+      - run: npm run style -- tests --ci
+      - run: npm run style -- lock --ci
 ```
 
-The tests lock can be written on a developer's machine too (`style tests
---update` after a full test run), but only a run that covers every stack's
-tests gives the whole lock; the CI artifact is the easy source. Two branches
-that both add tests may conflict in `tests.lock`: take either side and run the
-lock step again.
+The locks are written on the developer's machine, in the change that needs
+them: after running the tests it adds, `style tests --update` records them
+(it only adds, and refuses while a locked test of a suite that ran is
+missing); a test removed on purpose comes out with `style tests --remove <id>`
+(or a whole file, package or class by its name); a new migration is recorded
+by `style lock`. A local run checks only the suites it ran, so running the
+affected tests is enough. Two branches that both add tests may conflict in
+`tests.lock`: keep both sides' lines.
 
 How each TypeScript runner writes its report, one file per package in
 `.style/.gates/reports/ts/` (paths from the package's directory):
@@ -762,7 +747,7 @@ cut back to the project, so a test's id is the same on every machine.
 | `migrations-lock` | In a change that adds a migration: record its checksum, and commit the lock |
 | `rule` | One rule and why: `make rule ID=BE-016` |
 | `review` | Before a PR: a brief for the review rules (REV-xxx) for a fresh-context reviewer; `BASE=<ref>` overrides the base |
-| `tests-lock` | After `test-db`: record the tests that ran, and commit the lock (BE-026) |
+| `tests-lock` | After running new tests: add them to the lock, and commit it (BE-026) |
 | `style check`, `style gate`, `style lock`, `style tests`, `style review`, `style upgrade` | The same checks in a project set up by `init.mjs` (section 11) |
 
 ### 15.2 Spec extensions

@@ -56,7 +56,7 @@ init 对新项目和已有项目都适用。对已有项目，它会识别技术
 | `style jobs` | 定时任务及其入口 |
 | `style lock` | 记录迁移：第一次发布前运行一次，之后在每个新增迁移的改动里运行 |
 | `style review [--base=<ref>]` | 评审规则（REV-xxx，`rules/REVIEW.zh-CN.md`）的简报，开 PR 前交给一个上下文全新的评审者 |
-| `style tests [--update]` | BE-026：测试锁里的每个测试仍在运行（在 `make test-db` 之后）；`--update` 记录新测试，随改动一起提交 |
+| `style tests [--update \| --remove <id> \| --ci]` | BE-026：用测试锁核对这次跑过的测试；`--update` 追加新测试，`--remove` 有意删除测试（都要提交锁）；`--ci` 是 CI 的全量检查 |
 | `style gate <name>` | 有重试上限的 gate，给 agent 用 |
 | `style level [ids level]` | 查看或设置规则级别：`style level BE-016 BE-024 warn --reason=… --for=90d`；`--baseline` 按当前的检查结果重新生成 |
 | `style init [dir]` | 接入项目 |

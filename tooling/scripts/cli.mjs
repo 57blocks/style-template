@@ -6,9 +6,13 @@
 //                                one check: ast-grep rules, squawk on unlocked
 //                                migrations, the migration lock (BE-007), the
 //                                spec lint, the jobs check
-//   style lock                   record new migrations (commit the lock with them)
-//   style tests [--update]       BE-026: the last test run against the tests lock;
-//                                --update records the tests that ran (commit the lock)
+//   style lock [--ci]            record new migrations (commit the lock with them);
+//                                --ci: fail if a migration isn't recorded
+//   style tests [--update | --remove <id>... | --ci]
+//                                BE-026: the last test run against the tests lock;
+//                                --update adds the tests that ran, --remove takes
+//                                tests out on purpose (commit the lock either way);
+//                                --ci: the full run, every test locked and run
 //   style review [--base=<ref>]  a brief for the REV-xxx review rules (rules/REVIEW.md),
 //                                to hand to a reviewer with a fresh context
 //   style gate <name>            a gate with bounded retries, for agents
@@ -44,7 +48,7 @@ if (cmd === "check" && (linesFormat(rest) || rest.includes("--json"))) {
   status = 0;
   for (const name of Object.values(CHECKS)) status = Math.max(status, run(name, rest));
 } else if (cmd === "check") status = checkGrouped(); else if (CHECKS[cmd]) status = run(CHECKS[cmd], rest);
-else if (cmd === "lock") status = run("check-migrations", ["--update", ...rest]);
+else if (cmd === "lock") status = run("check-migrations", rest.includes("--ci") ? rest : ["--update", ...rest]);
 else if (cmd === "tests") status = run("check-tests", rest);
 else if (cmd === "review") status = run("review", rest);
 else if (cmd === "gate") status = run("gate", rest);

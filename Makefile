@@ -125,8 +125,8 @@ enforcement:
 migrations-lock:
 	node tooling/scripts/check-migrations.mjs --update
 
-# After make test-db: record the tests that ran (BE-026) and commit the lock
-# with the change. CI fails while the lock is out of date.
+# After running the tests a change adds: record them (BE-026, adds only) and
+# commit the lock with the change. CI fails on a test that isn't recorded.
 tests-lock:
 	node tooling/scripts/check-tests.mjs --update
 

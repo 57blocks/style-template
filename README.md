@@ -77,7 +77,7 @@ stack's example code instead (`--stack=go|python|ts|jvm`).
 | `style jobs` | Scheduled jobs and their entrypoints |
 | `style lock` | Record migrations: once before the first release, then in each change that adds one |
 | `style review [--base=<ref>]` | A brief for the review rules (REV-xxx, `rules/REVIEW.md`) to hand to a fresh-context reviewer before a pull request |
-| `style tests [--update]` | BE-026: every test in the tests lock still runs (after `make test-db`); `--update` records new tests, committed with the change |
+| `style tests [--update \| --remove <id> \| --ci]` | BE-026: the tests that ran against the tests lock; `--update` adds new tests, `--remove` takes one out on purpose (commit the lock either way); `--ci` is CI's full check |
 | `style gate <name>` | A gate with bounded retries, for agents |
 | `style level [ids level]` | List rule levels, or set them: `style level BE-016 BE-024 warn --reason=… --for=90d`; `--baseline` regenerates it from today's findings |
 | `style init [dir]` | Set a project up |

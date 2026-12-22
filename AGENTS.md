@@ -14,8 +14,9 @@
   its rule (`STY-xxx` style, `BE-xxx` backend) and how to fix it. `make rule
   ID=BE-016` prints one rule and why; read that, not all of `rules/RULES.md`.
 - `make test-db` ends with BE-026: every test in `rules/tests.lock` must still
-  run, not skipped. Never delete, skip or rename a test to get past it; a test
-  that must go is the person's call, with the lock changed in review.
+  run, not skipped. Record tests you add with `make tests-lock` and commit the
+  lock with them. Never delete, skip or rename a test to get past it; a test
+  that must go is the person's call (`style tests --remove`), in review.
 - Before opening or updating a pull request, once the gates pass: `make review`
   prints a brief for the review rules (REV-xxx, `rules/REVIEW.md`). Hand it to a
   reviewer with a fresh context (the `style-review` skill does this), fix what it

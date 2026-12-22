@@ -24,6 +24,7 @@
 // JVM runs Gradle in Docker (slow on the first run).
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -117,8 +118,8 @@ function jobsFindings(file) {
   const r = run("node", [path.join(ROOT, "tooling/scripts/check-jobs.mjs"), file, "--json", "--all-rules"]);
   return JSON.parse(r.stdout || "[]");
 }
-function checksumFindings(dir) {
-  const r = run("node", [path.join(ROOT, "tooling/scripts/check-migrations.mjs"), dir, "--json", "--all-rules"]);
+function checksumFindings(dir, extra = []) {
+  const r = run("node", [path.join(ROOT, "tooling/scripts/check-migrations.mjs"), dir, "--json", "--all-rules", ...extra]);
   return JSON.parse(r.stdout || "[]");
 }
 // Writes the YAML spec as JSON to a temp file and returns its path.
@@ -184,6 +185,8 @@ const golden = [
   ["python import-linter", importLinterFindings().filter((f) => f.file.startsWith("stacks/python/app/"))],
   ["sql squawk", squawkFindings(sqlFiles("contracts/db/migrations"))],
   ["sql checksum", checksumFindings("contracts/db/migrations")],
+  // Every golden migration is recorded, so CI's --ci check passes too.
+  ["sql checksum (--ci)", checksumFindings("contracts/db/migrations", ["--ci"])],
   ["api tests", apiTestFindings("contracts/api/openapi.yaml")],
   // The same spec as JSON, the form a generator such as @nestjs/swagger writes:
   // the lint must read it the same way.
@@ -442,6 +445,19 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
 // init works both ways, and everything it writes stays in .style/ except the
 // AGENTS.md section and the hook. A new project gets one stack and nothing of
 // the others; an existing one keeps its files and gets its layout detected;
+// --ci: a migration in a locked directory that the change didn't record is a
+// finding; without --ci it's fine (the change is still in progress).
+{
+  const d = mkdtempSync(path.join(tmpdir(), "unlocked-"));
+  mkdirSync(path.join(d, "migrations"));
+  writeFileSync(path.join(d, "migrations/0001_a.sql"), "SELECT 1;\n");
+  writeFileSync(path.join(d, "migrations.lock"), JSON.stringify({ "0001_a.sql": createHash("sha256").update("SELECT 1;\n").digest("hex") }));
+  writeFileSync(path.join(d, "migrations/0002_b.sql"), "SELECT 2;\n");
+  const ciFindings = checksumFindings(path.join(d, "migrations"), ["--ci"]);
+  if (ciFindings.length !== 1 || !ciFindings[0].file.endsWith("0002_b.sql") || checksumFindings(path.join(d, "migrations")).length !== 0)
+    problems.push(`check-migrations --ci: want one finding for the unrecorded 0002_b.sql and none without --ci, got ${JSON.stringify(ciFindings)}`);
+}
+
 // --upgrade adds a new migrations directory and keeps a person's levels, and
 // moves an older layout (rules/, tooling/, style.mk, locks beside the
 // migrations) into .style/. (--no-install: npm is exercised on real projects.)

@@ -4,7 +4,10 @@
 // <dir>/../<dir name>.lock (migrations.lock for migrations/) records the sha256 of every migration that has been
 // recorded (committed with the change that added it). Editing or deleting one of those files is an error:
 // fix forward with a new migration instead. A new file with no lock entry is
-// fine; `--update` records it, and the change commits the lock (CI fails while it is stale).
+// fine while the change is in progress; `--update` (`style lock`) records it,
+// and the change commits the lock with the migration. `--ci` checks that it
+// did: a migration missing from its directory's lock is then a finding too.
+// A directory with no lock yet is not checked: the project doesn't lock yet.
 //
 // A migration is any file named like one: a version, then a name (V3__orders.sql,
 // 0012_settlement_catalog_key.ts). SQL, TypeScript, JavaScript and Python
@@ -13,7 +16,7 @@
 // like a migration holding a migration.sql (Prisma: 20260730093000_name/) is
 // locked as `<dir>/migration.sql`.
 //
-// Usage: node tooling/scripts/check-migrations.mjs [<migrations-dir> ...] [--update] [--json]
+// Usage: node tooling/scripts/check-migrations.mjs [<migrations-dir> ...] [--update | --ci] [--json]
 //   (the directories default to `migrations` in project.json)
 
 import { createHash } from "node:crypto";
@@ -27,6 +30,7 @@ import { abs, loadProject, lockFile } from "./lib/project.mjs";
 const dirArgs = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const dirs = dirArgs.length > 0 ? dirArgs : [loadProject().migrations ?? []].flat().map((d) => abs(d));
 const update = process.argv.includes("--update");
+const ci = process.argv.includes("--ci");
 const json = process.argv.includes("--json");
 if (dirs.length === 0) {
   console.error("check-migrations: no migrations directory (argument or project.json); nothing to check.");
@@ -60,6 +64,10 @@ for (const dir of dirs) {
       findings.push({ file, line: 1, native: "migration-checksum", message: `BE-007: ${name} was applied and then edited. Revert the edit and make the change in a new migration.` });
     }
   }
+
+  if (ci && existsSync(lockPath))
+    for (const name of migrations().filter((m) => !(m in lock)))
+      findings.push({ file: path.join(dir, name), line: 1, native: "migration-checksum", message: `BE-007: ${name} isn't in the migrations lock. Record it with \`style lock\` (make migrations-lock) and commit the lock with the migration.` });
 
   if (update && findings.length === before) {
     for (const name of migrations()) lock[name] ??= sha(path.join(dir, name));

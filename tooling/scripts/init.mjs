@@ -397,8 +397,8 @@ gate-test-db:
 migrations-lock:
 \t$(STYLE) lock
 
-# After make test-db: record the tests that ran (BE-026) and commit the lock
-# with the change. CI fails while the lock is out of date.
+# After running the tests a change adds: record them (BE-026, adds only) and
+# commit the lock with the change. CI fails on a test that isn't recorded.
 tests-lock:
 \t$(STYLE) tests --update
 `;
@@ -780,9 +780,9 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     `4. When you write contract tests, set each API's \`tests\` in \`apis\` in ${DIR}/project.json (its test directory per stack) so the spec lint asks for them.`,
     `5. Compare your linter configs with the template's: ${refs}.`,
     locked
-      ? `6. A change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI fails while the lock is out of date (${CI_EXAMPLE}). To change a migration the branch already locked, drop its line from the lock and lock again.`
-      : `6. Before the first release, run \`${cmd().lock}\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI fails while the lock is out of date (${CI_EXAMPLE}).`,
-    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   After the tests in CI, run \`${cmd().run} tests\`, then \`${cmd().run} tests --update\`, and fail when ${DIR}/locks/tests.lock changed: a change commits the lock with its new tests (${CI_EXAMPLE}). A recorded test that stops running fails the check; removing one on purpose is a reviewed edit of the lock.`,
+      ? `6. A change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}). To change a migration the branch already locked, drop its line from the lock and lock again.`
+      : `6. Before the first release, run \`${cmd().lock}\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}).`,
+    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   A change that adds tests runs them, then \`${cmd().run} tests --update\` (it only adds), and commits ${DIR}/locks/tests.lock with them; one that removes a test on purpose runs \`${cmd().run} tests --remove <id>\`, a reviewed edit of the lock. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().run} tests --ci\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
     ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
     "",
   ].join("\n");

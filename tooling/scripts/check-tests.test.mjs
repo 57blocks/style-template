@@ -167,3 +167,56 @@ test("junit: an absolute classname (Vitest's {filepath}) is cut back to the proj
   const xml = '<testsuites><testsuite name="x"><testcase classname="/repo/clients/web/test/a.spec.tsx" name="a &gt; b"/></testsuite></testsuites>';
   assert.deepEqual(junitTests(xml, "/repo"), [{ id: "clients/web/test/a.spec.tsx::a > b", status: "run" }]);
 });
+
+// Two Go packages: a local run may cover only one of them.
+const inPkg = (pkg, Action, Test) => JSON.stringify({ Action, Package: `example.com/${pkg}`, Test });
+
+test("locally, a locked test whose suite didn't run is left alone; --ci reports it", () => {
+  const dir = sandbox();
+  check(dir, goReport(inPkg("p", "pass", "TestA"), inPkg("q", "pass", "TestB")), "--update");
+  const local = check(dir, goReport(inPkg("p", "pass", "TestA")));
+  assert.equal(local.code, 0);
+  assert.match(local.stderr, /1 locked test\(s\) in suites that didn't run here/);
+  const full = check(dir, goReport(inPkg("p", "pass", "TestA")), "--ci");
+  assert.equal(full.code, 1);
+  assert.match(full.findings[0].message, /example\.com\/q::TestB .*no longer runs/);
+});
+
+test("--update only adds: a test of a suite that didn't run stays in the lock", () => {
+  const dir = sandbox();
+  check(dir, goReport(inPkg("p", "pass", "TestA"), inPkg("q", "pass", "TestB")), "--update");
+  assert.equal(check(dir, goReport(inPkg("p", "pass", "TestA"), inPkg("p", "pass", "TestNew")), "--update").code, 0);
+  assert.deepEqual(lock(dir).go, ["example.com/p::TestA", "example.com/p::TestNew", "example.com/q::TestB"]);
+});
+
+test("--ci: a test that runs but isn't locked is a finding", () => {
+  const dir = sandbox();
+  check(dir, goReport(goEvent("pass", "TestA")), "--update");
+  const r = check(dir, goReport(goEvent("pass", "TestA"), goEvent("pass", "TestNew")), "--ci");
+  assert.equal(r.code, 1);
+  assert.equal(r.findings.length, 1);
+  assert.match(r.findings[0].message, /example\.com\/p::TestNew runs but isn't in the tests lock/);
+  assert.equal(check(dir, goReport(goEvent("pass", "TestA"), goEvent("pass", "TestNew"))).code, 0);
+});
+
+test("--ci with no lock fails: the lock is part of the change", () => {
+  const r = check(sandbox(), goReport(goEvent("pass", "TestA")), "--ci");
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /no tests lock yet/);
+});
+
+test("--remove takes a test or a whole suite out of the lock, and refuses an unknown one", () => {
+  const dir = sandbox();
+  check(dir, goReport(inPkg("p", "pass", "TestA"), inPkg("p", "pass", "TestB"), inPkg("q", "pass", "TestC")), "--update");
+  const run = (...ids) => spawnSync("node", [CHECK, `--lock=${path.join(dir, "tests.lock")}`, "--remove", ...ids], { encoding: "utf8" });
+  const before = readFileSync(path.join(dir, "tests.lock"), "utf8");
+  const unknown = run("example.com/p::TestA", "example.com/nope::TestX");
+  assert.equal(unknown.status, 1);
+  assert.equal(readFileSync(path.join(dir, "tests.lock"), "utf8"), before);
+  assert.equal(run("example.com/p::TestA").status, 0);
+  assert.deepEqual(lock(dir).go, ["example.com/p::TestB", "example.com/q::TestC"]);
+  assert.equal(run("example.com/q").status, 0);
+  assert.deepEqual(lock(dir).go, ["example.com/p::TestB"]);
+  // The test that went is no longer a finding.
+  assert.equal(check(dir, goReport(inPkg("p", "pass", "TestB"))).code, 0);
+});

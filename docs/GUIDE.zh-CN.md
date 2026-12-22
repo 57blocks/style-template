@@ -207,7 +207,7 @@ BE-020: listRegions with parent=eu as a caller covering [eu-west] returned 200 [
    - 加外键或检查约束分两步：一个迁移里加 `NOT VALID`，下一个迁移里 `VALIDATE`。
    - 让迁移可以重复执行（`IF NOT EXISTS` 或 `DO` 块）。
 3. `make check-db`。
-4. 项目开始锁定之后（见下文），在这次改动的最后一步运行 `make migrations-lock`，把锁和迁移一起提交；锁不是最新时 CI 会失败。此后任何对它的修改都会被报为 BE-007。要改本分支已经锁过的迁移，先从锁里删掉它那一行，再重新锁。
+4. 项目开始锁定之后（见下文），在这次改动的最后一步运行 `make migrations-lock`，把锁和迁移一起提交；有迁移没被记录时 CI 会失败（`style lock --ci`）。此后任何对它的修改都会被报为 BE-007。要改本分支已经锁过的迁移，先从锁里删掉它那一行，再重新锁。
 
 ### 什么时候开始锁定
 
@@ -388,9 +388,9 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 |---|---|
 | 每个 pull request | `make check`、`make test-db` |
 | 改动了受保护文件的 pull request | 额外运行 `make verify`；`make check-protected` 列出改动的受保护文件，CODEOWNERS 要求审核 |
-| 每个 pull request，`make test-db` 之后 | `make migrations-lock`（项目开始锁定之后，见第 7 节）和 `make tests-lock`，然后 `git status` 显示锁有变化就失败（BE-007、BE-026） |
+| 每个 pull request，`make test-db` 之后 | `style tests --ci` 和 `style lock --ci`：每个测试和迁移都记录在改动提交的锁里（BE-007、BE-026） |
 
-每个改动自己带上锁的更新：新增的迁移和测试，以及有意删除的测试（作为一次经过评审的修改）。合并后没有任何东西写入默认分支，所以 branch protection 不需要开例外，每一次锁的变化都经过评审。
+每个改动在本地自己带上锁的更新：新增的迁移和测试，以及有意删除的测试（作为一次经过评审的修改）。CI 只做检查。合并后没有任何东西写入默认分支，所以 branch protection 不需要开例外，每一次锁的变化都经过评审。
 
 ### 有自己构建方式的项目
 
@@ -421,31 +421,13 @@ jobs:
           fi
       - run: npm run style:check
       - run: npm test # each package writes its report to .style/.gates/reports/
-      - run: npm run style -- tests
-      # Leave out `npm run style -- lock` while the project doesn't lock
-      # its migrations yet (section 7).
-      - name: Check the style rule locks are up to date
-        run: |
-          npm run style -- lock
-          npm run style -- tests --update
-          changed=$(git status --porcelain -- .style/locks)
-          if [ -n "$changed" ]; then
-            echo "$changed"
-            git diff -- .style/locks
-            echo "::error::The style rule locks are out of date. Download the style-locks artifact of this run, copy it over .style/locks/ and commit it."
-            exit 1
-          fi
-      - name: Keep the updated locks
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: style-locks
-          path: .style/locks/
-          include-hidden-files: true # .style/ is hidden: skipped without it
-          if-no-files-found: ignore
+      # The full run: every locked test ran, every test that ran is locked,
+      # and every migration is recorded (a directory with no lock is skipped).
+      - run: npm run style -- tests --ci
+      - run: npm run style -- lock --ci
 ```
 
-测试锁也可以在开发者自己的机器上生成（完整跑一遍测试后运行 `style tests --update`），但只有覆盖所有技术栈测试的那次运行才能给出完整的锁；CI 的产物最省事。两个分支都新增了测试时，`tests.lock` 可能冲突：任取一边，再运行一次锁的步骤即可。
+锁在开发者自己的机器上、在需要它的那个改动里生成：跑完新增的测试后，`style tests --update` 把它们记进锁（只追加；本次跑过的测试套件里如果少了已锁定的测试，它会拒绝写入）；有意删除的测试用 `style tests --remove <id>` 去掉（也可以按文件、包或类的名字整体去掉）；新迁移用 `style lock` 记录。本地运行只检查这次跑过的测试套件，所以跑受影响的测试就够了。两个分支都新增了测试时，`tests.lock` 可能冲突：两边的行都保留即可。
 
 各个 TypeScript 测试框架怎么输出报告，每个包一个文件，放在 `.style/.gates/reports/ts/` 里（路径相对于包所在的目录）：
 
@@ -493,7 +475,7 @@ jobs:
 | `migrations-lock` | 在新增迁移的改动里记录它的校验和，并提交锁 |
 | `rule` | 一条规则及其原因：`make rule ID=BE-016` |
 | `review` | 开 PR 前：给上下文全新的评审者看的评审规则（REV-xxx）简报；`BASE=<ref>` 指定基准分支 |
-| `tests-lock` | `test-db` 之后：记录跑过的测试，并提交锁（BE-026） |
+| `tests-lock` | 跑完新增的测试后：把它们加进锁，并提交（BE-026） |
 | `style check`、`style gate`、`style lock`、`style tests`、`style review`、`style upgrade` | 由 `init.mjs` 接入的项目里的同一组检查（见第 11 节） |
 
 ### 15.2 Spec 扩展

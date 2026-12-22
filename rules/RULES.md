@@ -90,11 +90,14 @@ reviewer then sees.
   is missing from the report, or skipped, fails `make test-db`. New tests are
   always fine, and a failed test still counts as present: the run has already
   failed for it. A missing report means the tests didn't run, which the gate
-  treats as infra. A change records its new tests in the lock and commits it
-  (`make tests-lock`, `style tests --update`), like the migration lock, and CI
-  fails while the lock is out of date; removing a test on purpose is a reviewed
-  edit of the lock. A renamed test shows up as
-  removed plus new: update the lock in the same change. In a project init set
+  treats as infra. A locked test whose suite (file, package or class) didn't
+  run is not checked locally, so a run of the tests a change touches is
+  enough. The change records its new tests (`make tests-lock`, `style tests
+  --update`, which only adds) and takes out a test it removes on purpose
+  (`style tests --remove <id>`, a reviewed change), and commits the lock.
+  CI's full run checks with `--ci`: every locked test ran, and every test that
+  ran is locked. A renamed test shows up as removed plus new: update the lock
+  in the same change. In a project init set
   up around its own test commands, `.style/ADOPTION.md` (step 7) gives the flag
   each stack's test run needs to write its report.
 
