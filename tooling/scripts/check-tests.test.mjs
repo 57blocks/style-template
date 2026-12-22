@@ -253,6 +253,14 @@ test("a test whose file is deleted counts as removed even though its suite didn'
   assert.deepEqual(JSON.parse(readFileSync(lockFile, "utf8")).ts, ["test/kept.test.ts::b", "test/other.test.ts::c"]);
 });
 
+test("--update with no report says to make the tests write one, and writes nothing", () => {
+  const dir = sandbox();
+  const r = spawnSync("node", [CHECK, `--lock=${path.join(dir, "tests.lock")}`, `--report=go=${path.join(dir, "missing.jsonl")}`, "--update"], { encoding: "utf8" });
+  assert.equal(r.status, 0);
+  assert.match(r.stderr, /no test report yet \(.*missing\.jsonl\), so no tests to record\. Make the tests write their reports .*, run the tests, then `style lock` again/);
+  assert.throws(() => readFileSync(path.join(dir, "tests.lock")));
+});
+
 test("--update with no lock and no test run writes nothing", () => {
   const dir = sandbox();
   assert.equal(check(dir, "", "--update").code, 0);

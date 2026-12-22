@@ -38,7 +38,7 @@ installs it there: from then on the project runs that copy (`style` runs only
 from `.style/node_modules`).
 
 Migrations are not locked at first: while a project is in development they may
-still change. Before the first release, run `npm run style -- lock --migrations`
+still change. Before the first release, run `npm run style:lock -- --migrations`
 once and commit `.style/locks/`; from then on a recorded migration never
 changes (BE-007). A project already in production runs init with `--lock` instead,
 which locks today's migrations as the baseline.
@@ -49,8 +49,9 @@ Init also adds three scripts to the project's `package.json`, when it has one
 | Script | Runs |
 |---|---|
 | `npm run style:check` | `style check` |
+| `npm run style:lock` | `style lock`: record a change's new migrations and tests; `-- --migrations`, `-- --accept-removals`, `-- --ci` pass its flags |
 | `npm run style:install` | `npm --prefix .style ci`: after a fresh clone, and in CI |
-| `npm run style -- <command>` | any `style` command, e.g. `npm run style -- lock` |
+| `npm run style -- <command>` | any `style` command, e.g. `npm run style -- tests` |
 
 Without a `package.json` (Go, Python, JVM), call `.style/node_modules/.bin/style check`
 directly, or from a Makefile target.
@@ -101,7 +102,7 @@ a summary line; `--format=lines` (or `STYLE_FORMAT=lines`) prints one
 
 (Without the scripts: `npm --prefix .style ci`, then `.style/node_modules/.bin/style check`.)
 Once the project locks its migrations, a change that adds one runs
-`npm run style -- lock` and commits the lock with it; the same command
+`npm run style:lock` and commits the lock with it; the same command
 records new tests after they run. CI fails while a lock is out
 of date (docs/GUIDE.md, section 13).
 

@@ -314,7 +314,7 @@ node tooling/scripts/gate.mjs check --reset
 
 在 `.style/` 之外，它只在 AGENTS.md 里追加规则一节（放在标记之间），并把保护 hook 加进 `.claude/settings.json`，这两处都是 agent 会读取的位置。它从不往项目自己的目录里写文件，从不覆盖已有文件，已经接入过的项目会拒绝再次运行；`--dry-run` 只列出会写哪些文件。
 
-`--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.5`）、registry 上的版本，或者一个 tarball。不传时，init 沿用它自己被运行时的地址：`npx github:<org>/style-template#v0.2.5 init` 会让 `.style/` 固定到同一个地址，项目自己的依赖里不会多出任何东西。（如果先把模板装进了项目，init 会固定到 package.json 里的那个地址，报告会提示删掉这个根依赖：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。）两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check` 和 `style:install` 三个 script（已有同名的保留原样），所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
+`--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.5`）、registry 上的版本，或者一个 tarball。不传时，init 沿用它自己被运行时的地址：`npx github:<org>/style-template#v0.2.5 init` 会让 `.style/` 固定到同一个地址，项目自己的依赖里不会多出任何东西。（如果先把模板装进了项目，init 会固定到 package.json 里的那个地址，报告会提示删掉这个根依赖：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。）两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check`、`style:lock` 和 `style:install` 三个 script（已有同名的保留原样），所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
 
 | 命令 | 作用 |
 |---|---|
@@ -394,7 +394,7 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 
 ### 有自己构建方式的项目
 
-用 `init` 接入自己代码的项目，用 `style` 系列 script 执行同样的步骤。下面是 GitHub Actions 加 npm 的示例（pnpm 写成 `pnpm style:install`、`pnpm style lock --ci`；在你们自己的 workflow 里，把每个 action 固定到具体的 commit）：
+用 `init` 接入自己代码的项目，用 `style` 系列 script 执行同样的步骤。下面是 GitHub Actions 加 npm 的示例（pnpm 写成 `pnpm style:install`、`pnpm style:lock --ci`；在你们自己的 workflow 里，把每个 action 固定到具体的 commit）：
 
 ```yaml
 jobs:
@@ -423,7 +423,7 @@ jobs:
       - run: npm test # each package writes its report to .style/.gates/reports/
       # The full run: every locked test ran, every test that ran is locked,
       # and every migration is recorded (a directory with no lock is skipped).
-      - run: npm run style -- lock --ci
+      - run: npm run style:lock -- --ci
 ```
 
 锁在开发者自己的机器上、在需要它的那个改动里用一个命令生成：跑完改动涉及的测试后，`style lock` 记录新迁移和新测试。它只追加，所以 agent 也可以运行；本次跑过的测试套件里如果少了已锁定的测试，或有测试被跳过，它会拒绝写入。有意删除的测试，要在它所在的套件跑过之后（或者文件已经删掉），通过 `style lock --accept-removals` 从锁里去掉：这会放松检查，所以是人的决定，protect hook 不允许 agent 运行它。本地运行只检查这次跑过的测试套件，所以跑受影响的测试就够了。两个分支都新增了测试时，`tests.lock` 可能冲突：两边的行都保留即可。

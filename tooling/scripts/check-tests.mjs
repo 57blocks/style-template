@@ -48,6 +48,8 @@ const lockArg = args.find((a) => a.startsWith("--lock="));
 const lockPath = lockArg ? path.resolve(lockArg.slice("--lock=".length)) : testsLockFile();
 const COMMENT = "Every test that runs, per stack (BE-026). `style lock` adds the tests a change brings; a person takes out a test removed on purpose with `style lock --accept-removals`, in a reviewed change.";
 const LOCK = "`style lock`";
+// Where a project learns how to make its tests write their reports.
+const HOW_TO_REPORT = PROJECT.layout === "style" ? "Make the tests write their reports (.style/ADOPTION.md, step 7)" : "Make the tests write their reports (testReports in project.json)";
 const ACCEPT = "`style lock --accept-removals`";
 
 const lockText = existsSync(lockPath) ? readFileSync(lockPath, "utf8") : null;
@@ -70,7 +72,10 @@ if (!lock && (!update || !anyRan)) {
     console.error(`check-tests: tests ran but there is no tests lock. Record it with ${LOCK} after a full test run, and commit it.`);
     process.exit(1);
   }
-  console.error(`check-tests: no tests lock yet; nothing to ${update ? "record: no test ran" : "check"}.${anyRan ? ` Record one with ${LOCK} after a full test run.` : ""}`);
+  const noReport = Object.keys(reportPaths).filter((st) => !reports[st]);
+  if (update && noReport.length === Object.keys(reportPaths).length)
+    console.error(`check-tests: no test report yet (${noReport.map((st) => [reportPaths[st]].flat().map((p) => path.relative(process.cwd(), p)).join(", ")).join("; ")}), so no tests to record. ${HOW_TO_REPORT}, run the tests, then ${LOCK} again.`);
+  else console.error(`check-tests: no tests lock yet; nothing to ${update ? "record: no test ran in the reports" : "check"}.${anyRan ? ` Record one with ${LOCK} after a full test run.` : ""}`);
   process.exit(0);
 }
 const stacks = [...new Set([...Object.keys(lock ?? {}).filter((k) => !k.startsWith("$")), ...Object.keys(reportPaths)])].sort();
@@ -121,6 +126,7 @@ if (missing.length && !update) {
 }
 if (notRun) console.error(`check-tests: ${String(notRun)} locked test(s) in suites that didn't run here are not checked; CI checks them all.`);
 
+if (update && missing.length) console.error(`check-tests: no test report for ${missing.join(", ")}: those tests aren't recorded this time. ${HOW_TO_REPORT}, and run them before ${LOCK}.`);
 if (update) process.exit(record());
 report(findings, { json });
 

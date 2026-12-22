@@ -484,7 +484,7 @@ any other copy.) With neither, the default is this checkout (`file:`), which wor
 Init installs the template itself; commit `.style/` with its `package-lock.json`,
 and in CI and after a fresh clone run `npm --prefix .style ci` (a version bump
 uses `install`, which updates the lock). A project with a `package.json` also gets
-the scripts `style`, `style:check` and `style:install` in it (one it already has
+the scripts `style`, `style:check`, `style:lock` and `style:install` in it (one it already has
 is kept), so `npm run style:check` is the short form.
 The project then runs the installed template:
 
@@ -656,7 +656,7 @@ no exception and every lock change is reviewed.
 
 A project set up by `init` on its own code runs the same steps with the
 `style` scripts. An example for GitHub Actions and npm (with pnpm:
-`pnpm style:install`, `pnpm style lock --ci`; pin each action to a commit in your
+`pnpm style:install`, `pnpm style:lock --ci`; pin each action to a commit in your
 own workflows):
 
 ```yaml
@@ -686,7 +686,7 @@ jobs:
       - run: npm test # each package writes its report to .style/.gates/reports/
       # The full run: every locked test ran, every test that ran is locked,
       # and every migration is recorded (a directory with no lock is skipped).
-      - run: npm run style -- lock --ci
+      - run: npm run style:lock -- --ci
 ```
 
 The locks are written on the developer's machine, in the change that needs

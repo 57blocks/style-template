@@ -20,15 +20,16 @@ npx github:57blocks/style-template#<tag> init
 
 npx 从一份临时副本运行 init，项目自己的依赖里不会多出任何东西。init 对新项目和已有项目都适用，和项目用哪个包管理器无关。对已有项目，它会识别技术栈、源码目录、迁移和 API spec，测量每条规则，然后写入 `.style/` 和一份报告 `.style/ADOPTION.md`。它会把 `.style/package.json` 固定到同一个 tag 并装在 `.style/` 里，之后项目就运行这一份（`style` 只从 `.style/node_modules` 运行）。
 
-迁移一开始不锁定：项目还在开发时，迁移仍然可以修改。第一次发布之前运行一次 `npm run style -- lock --migrations` 并提交 `.style/locks/`；此后已记录的迁移永远不再修改（BE-007）。已经上线的项目运行 init 时改加 `--lock`，把现有的迁移锁定为基线。
+迁移一开始不锁定：项目还在开发时，迁移仍然可以修改。第一次发布之前运行一次 `npm run style:lock -- --migrations` 并提交 `.style/locks/`；此后已记录的迁移永远不再修改（BE-007）。已经上线的项目运行 init 时改加 `--lock`，把现有的迁移锁定为基线。
 
 如果项目有 `package.json`，init 还会往里加三个 script（已有同名 script 时保留原样）：
 
 | Script | 运行 |
 |---|---|
 | `npm run style:check` | `style check` |
+| `npm run style:lock` | `style lock`：记录改动新增的迁移和测试；`-- --migrations`、`-- --accept-removals`、`-- --ci` 传入它的参数 |
 | `npm run style:install` | `npm --prefix .style ci`：新 clone 之后，以及在 CI 里 |
-| `npm run style -- <command>` | 任意 `style` 命令，比如 `npm run style -- lock` |
+| `npm run style -- <command>` | 任意 `style` 命令，比如 `npm run style -- tests` |
 
 没有 `package.json` 的项目（Go、Python、JVM）直接调用 `.style/node_modules/.bin/style check`，或者放进 Makefile 的 target 里。
 
@@ -72,7 +73,7 @@ npx 从一份临时副本运行 init，项目自己的依赖里不会多出任�
 - run: npm run style:check
 ```
 
-（没有这些 script 时：先 `npm --prefix .style ci`，再 `.style/node_modules/.bin/style check`。）项目开始锁定迁移之后，新增迁移的改动运行 `npm run style -- lock`，把锁和迁移一起提交；新增的测试跑过之后，也用同一个命令记录。锁不是最新时 CI 会失败（docs/GUIDE.zh-CN.md 第 13 节）。
+（没有这些 script 时：先 `npm --prefix .style ci`，再 `.style/node_modules/.bin/style check`。）项目开始锁定迁移之后，新增迁移的改动运行 `npm run style:lock`，把锁和迁移一起提交；新增的测试跑过之后，也用同一个命令记录。锁不是最新时 CI 会失败（docs/GUIDE.zh-CN.md 第 13 节）。
 
 ## 升级
 

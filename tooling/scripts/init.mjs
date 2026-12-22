@@ -209,7 +209,7 @@ const AGENTS_HOOK = `node "$CLAUDE_PROJECT_DIR/${DIR}/node_modules/${PKG_JSON.na
 // Short commands in the project's own package.json, when it has one: npm run puts
 // only the root node_modules/.bin on PATH, so the scripts name the full path once.
 // A script of the same name the project already has is kept, with a note.
-const SCRIPTS = { style: STYLE_BIN, "style:check": `${STYLE_BIN} check`, "style:install": `npm --prefix ${DIR} ci` };
+const SCRIPTS = { style: STYLE_BIN, "style:check": `${STYLE_BIN} check`, "style:lock": `${STYLE_BIN} lock`, "style:install": `npm --prefix ${DIR} ci` };
 let scripted = false;
 function planScripts() {
   const p = inTarget("package.json");
@@ -260,11 +260,13 @@ function removeCommand(name) {
 // What to type: the package.json scripts, the way the project's package manager
 // runs them, when the project has them; else the binary.
 function cmd() {
-  if (!scripted) return { install: `npm --prefix ${DIR} ci`, check: `${STYLE_BIN} check`, lock: `${STYLE_BIN} lock`, run: STYLE_BIN };
+  if (!scripted) return { install: `npm --prefix ${DIR} ci`, check: `${STYLE_BIN} check`, lock: `${STYLE_BIN} lock`, lockWith: (flag) => `${STYLE_BIN} lock ${flag}`, run: STYLE_BIN };
   const pm = packageManager();
   const script = { npm: "npm run", pnpm: "pnpm", yarn: "yarn", bun: "bun run" }[pm];
   const run = pm === "npm" ? "npm run style --" : `${script} style`;
-  return { install: `${script} style:install`, check: `${script} style:check`, lock: `${run} lock`, run };
+  // npm passes flags to a script only after `--`; pnpm, yarn and bun pass them as they are.
+  const lockWith = (flag) => (pm === "npm" ? `npm run style:lock -- ${flag}` : `${script} style:lock ${flag}`);
+  return { install: `${script} style:install`, check: `${script} style:check`, lock: `${script} style:lock`, lockWith, run };
 }
 
 function planHook() {
@@ -756,7 +758,7 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     `| Migrations | ${found.migrations ? `${list(found.migrations)} (${found.migrationCount === undefined ? "" : `${String(found.migrationCount)} `}${lockState(locked)})` : "none"} |`,
     `| API specs | ${found.apis.length ? found.apis.map((a) => `\`${a.spec}\``).join(", ") : "none found"} |`,
     "",
-    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`apis\` (one entry per API spec). Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${locked && by === "upgrade" ? `The migrations are locked (BE-007): a recorded migration never changes. \`${cmd().lock}\` records new ones.` : locked ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lock} --migrations\` (or \`style upgrade\`).` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lock} --migrations\` once (step 6); from then on a recorded migration never changes (BE-007).`}`,
+    `Wrong, or a service or migrations directory missing? Fix ${DIR}/project.json: \`sources\` per stack, \`migrations\` (a directory or a list), \`apis\` (one entry per API spec). Init recognizes migrations named V1__x.sql, 0001_x.sql (.ts, .js, .py), 0001_x.up.sql, <version>_x/migration.sql and Alembic revisions, under a migration(s) path or beside Drizzle's meta/_journal.json. \n\n${locked && by === "upgrade" ? `The migrations are locked (BE-007): a recorded migration never changes. \`${cmd().lock}\` records new ones.` : locked ? `The migrations are locked as they are today (BE-007): an edit made before today isn't caught, and a finding in a locked migration isn't reported (it can't be fixed). A migrations directory added later is locked by \`${cmd().lockWith("--migrations")}\` (or \`style upgrade\`).` : `The migrations are not locked: while the project is in development they may still change. Before the first release, run \`${cmd().lockWith("--migrations")}\` once (step 6); from then on a recorded migration never changes (BE-007).`}`,
     "",
     "## Rule levels",
     "",
@@ -778,28 +780,28 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     `4. When you write contract tests, set each API's \`tests\` in \`apis\` in ${DIR}/project.json (its test directory per stack) so the spec lint asks for them.`,
     `5. Compare your linter configs with the template's: ${refs}.`,
     locked
-      ? `6. A change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}). To change a migration the branch already locked, drop its line from the lock and lock again.`
-      : `6. Before the first release, run \`${cmd().lock} --migrations\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lock} --ci\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}).`,
-    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   Then run the tests and \`${cmd().lock}\`: the first run writes ${DIR}/locks/tests.lock; commit it. From then on a change that adds tests runs them, then \`${cmd().lock}\` (it only adds), and commits ${DIR}/locks/tests.lock with them. A test removed on purpose leaves the lock through \`${cmd().lock} --accept-removals\`, after running its suite: a person's call, which the protect hook refuses to agents. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().lock} --ci\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
+      ? `6. A change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lockWith("--ci")}\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}). To change a migration the branch already locked, drop its line from the lock and lock again.`
+      : `6. Before the first release, run \`${cmd().lockWith("--migrations")}\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lockWith("--ci")}\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}).`,
+    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   Then run the tests and \`${cmd().lock}\`: the first run writes ${DIR}/locks/tests.lock; commit it. From then on a change that adds tests runs them, then \`${cmd().lock}\` (it only adds), and commits ${DIR}/locks/tests.lock with them. A test removed on purpose leaves the lock through \`${cmd().lockWith("--accept-removals")}\`, after running its suite: a person's call, which the protect hook refuses to agents. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().lockWith("--ci")}\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
     ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
     "",
   ].join("\n");
   // The console gets plain text; the Markdown is for reading in the repo.
   const text = consoleText(
     [
-      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState(lockNow)})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lock} --migrations`]], ["API spec", found.apis.length ? found.apis.map((a) => a.spec) : ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
+      ["Found", [...found.stacks.map((s) => [`${s} sources`, [found.sources[s]].flat()]), ["migrations", found.migrations ? [...[found.migrations].flat(), `(${String(found.migrationCount)} ${lockState(lockNow)})`] : ["none found", `have some? set migrations in ${DIR}/project.json, then ${cmd().lockWith("--migrations")}`]], ["API spec", found.apis.length ? found.apis.map((a) => a.spec) : ["none found", ...found.specHelp.map((h) => `${h.dir}: ${h.en.split(": ")[0].split(". ")[0]}`)]]], `Wrong or missing something? Edit ${DIR}/project.json (${DIR}/ADOPTION.md says how).`],
       warned.length === 0
         ? ["Rule levels", [["", "no findings: every rule is at error"]]]
         : ["Findings", [["at error", warned.map(([id, n]) => `${id} (${String(n)})`).join(", ")]], `Listed at error in ${DIR}/levels.json, so the check fails until they are fixed or turned down. To defer some:\n  ${deferCommand(warned.map(([id]) => id))}`],
     ],
     [
       install ? `commit ${DIR}/ with its package-lock.json (already installed here)` : `npm --prefix ${DIR} install (writes package-lock.json), then commit ${DIR}/ with it`,
-      `after a fresh clone: ${cmd().install}; in CI also ${cmd().check}, and after the tests ${cmd().lock} --ci`,
+      `after a fresh clone: ${cmd().install}; in CI also ${cmd().check}, and after the tests ${cmd().lockWith("--ci")}`,
       ...(warned.length ? [`fix the findings, or turn rules down with ${cmd().run} level (a reason is required)`] : []),
       found.apis.length ? `add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"}` : `export the API spec to a file and list it in apis in ${DIR}/project.json (how, per service: ${DIR}/ADOPTION.md)`,
       lockNow
         ? `in each change that adds a migration: ${cmd().lock}, and commit the lock`
-        : `before the first release: ${cmd().lock} --migrations, then ${cmd().lock} in each change that adds one`,
+        : `before the first release: ${cmd().lockWith("--migrations")}, then ${cmd().lock} in each change that adds one`,
       `make the tests write their reports, run them, then ${cmd().lock} to record them in ${DIR}/locks/tests.lock (BE-026: ${DIR}/ADOPTION.md, step 7)`,
     ],
     `${DIR}/ADOPTION.md`,
