@@ -211,7 +211,7 @@ const AGENTS_HOOK = `node "$CLAUDE_PROJECT_DIR/${DIR}/node_modules/${PKG_JSON.na
 // A script of the same name the project already has is kept, with a note.
 const SCRIPTS = { style: STYLE_BIN, "style:check": `${STYLE_BIN} check`, "style:lock": `${STYLE_BIN} lock`, "style:install": `npm --prefix ${DIR} ci` };
 let scripted = false;
-function planScripts() {
+function planScripts(found = null) {
   const p = inTarget("package.json");
   if (!existsSync(p)) return;
   const text = readFileSync(p, "utf8");
@@ -225,13 +225,17 @@ function planScripts() {
   pkg.scripts ??= {};
   const kept = [];
   let changed = false;
-  for (const [name, command] of Object.entries(SCRIPTS)) {
+  // style:test runs the tests so that they write their reports, and leaves the
+  // project's own test script as it is (other tools and people run that).
+  const test = found ? styleTestScript(found) : null;
+  const scripts = test ? { ...SCRIPTS, "style:test": test } : SCRIPTS;
+  for (const [name, command] of Object.entries(scripts)) {
     if (pkg.scripts[name] === undefined) {
       pkg.scripts[name] = command;
       changed = true;
     } else if (pkg.scripts[name] !== command) kept.push(name);
   }
-  if (kept.length) notes.push(`package.json already has ${kept.join(", ")}; kept as is. The style commands: ${kept.map((n) => `"${n}": "${SCRIPTS[n]}"`).join(", ")}.`);
+  if (kept.length) notes.push(`package.json already has ${kept.join(", ")}; kept as is. The style commands: ${kept.map((n) => `"${n}": "${scripts[n]}"`).join(", ")}.`);
   // A root dependency on the template only bootstraps init: once .style/ holds
   // the project's copy, it is a second version, which npx/pnpm exec would run.
   const field = ["dependencies", "devDependencies", "optionalDependencies"].find((f) => pkg[f]?.[PKG_JSON.name]);
@@ -266,7 +270,7 @@ function cmd() {
   const run = pm === "npm" ? "npm run style --" : `${script} style`;
   // npm passes flags to a script only after `--`; pnpm, yarn and bun pass them as they are.
   const lockWith = (flag) => (pm === "npm" ? `npm run style:lock -- ${flag}` : `${script} style:lock ${flag}`);
-  return { install: `${script} style:install`, check: `${script} style:check`, lock: `${script} style:lock`, lockWith, run };
+  return { install: `${script} style:install`, check: `${script} style:check`, lock: `${script} style:lock`, test: `${script} style:test`, lockWith, run };
 }
 
 function planHook() {
@@ -429,7 +433,7 @@ function planExisting() {
   planAgents();
   planHook();
   planSkill();
-  planScripts();
+  planScripts(found);
 }
 
 // BE-026 in a project with its own test commands: where each stack's report
@@ -523,6 +527,36 @@ function tsReportHow(found, target, dirDefault) {
   return [`TypeScript, per package (\`testReports.ts\` is \`${target}\`):${perPackage(pkgs, target)}`];
 }
 
+// node --test's reporters: the usual output on stdout, and JUnit XML to the file.
+const NODE_REPORTERS = (file) => `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${file}`;
+
+// A package's node --test script with the reporters added after `--test`, and
+// the report's directory created first.
+function nodeTestScript(script, file) {
+  return `mkdir -p ${path.posix.dirname(file)} && ${script.replace(/\bnode\b([^&|;]*?)--test\b/, (m) => `${m} ${NODE_REPORTERS(file)}`)}`;
+}
+
+// How the report tells a person to run the tests so they write their reports.
+function runTests(found) {
+  return cmd().test && found.stacks.includes("ts") && styleTestScript(found) ? `\`${cmd().test}\` (the tests, writing their reports)` : "the tests";
+}
+
+// The root package.json's style:test: the tests run so they write their
+// reports. One package at the root: its test command, with node --test's
+// reporters added (Jest and Vitest get theirs from their config). A
+// workspace: every package's style:test. Null when there is nothing to run.
+function styleTestScript(found) {
+  if (!found.stacks.includes("ts")) return null;
+  const pkgs = tsTestPackages(found.files);
+  if (pkgs.length === 0) return null;
+  if (pkgs.length === 1 && pkgs[0].dir === "") {
+    const [{ script, runner }] = pkgs;
+    if (runner === "node") return nodeTestScript(script, `${DIR}/.gates/reports/ts/root.xml`);
+    return runner === "jest" || runner === "vitest" ? script : null;
+  }
+  return { npm: "npm run style:test --workspaces --if-present", pnpm: "pnpm -r --if-present style:test", yarn: "yarn workspaces foreach -A run style:test", bun: null }[packageManager()];
+}
+
 // The nested list of tsReportHow: one item per package.
 function perPackage(pkgs, target) {
   const single = target.endsWith(".xml");
@@ -531,13 +565,16 @@ function perPackage(pkgs, target) {
     const file = single ? target : `${target}/${dir ? dir.replaceAll("/", "-") : "root"}.xml`;
     const fromPkg = up === "." ? file : `${up}/${file}`;
     const where = `\`${dir || "."}\``;
-    if (reports) return `${where}: writes its report already (\`${reports}\`); check that it goes ${single ? `to \`${fromPkg}\`` : `into \`${path.posix.dirname(fromPkg)}/\``}`;
+    // In a workspace the root style:test runs each package's: one whose config
+    // writes the report runs its tests as they are.
+    const own = dir ? `; add a \`style:test\` script that runs its tests (\`${script}\`): the root \`style:test\` runs it` : "";
+    if (reports) return `${where}: writes its report already (\`${reports}\`); check that it goes ${single ? `to \`${fromPkg}\`` : `into \`${path.posix.dirname(fromPkg)}/\``}${own}`;
     const reporter = `<rootDir>/${up === "." ? "" : `${up}/`}${DIR}/node_modules/${PKG_JSON.name}/tooling/reporters/jest-junit.cjs`;
     return {
-      vitest: `${where} (Vitest): in its Vitest config, \`test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]\` and \`test.outputFile: { junit: "${fromPkg}" }\``,
-      jest: `${where} (Jest): in its Jest config, \`reporters: ["default", ["${reporter}", { outputFile: "${fromPkg}" }]]\` (the template's reporter: Jest has no JUnit one built in)`,
-      node: `${where} (node --test): add \`--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${fromPkg}\``,
-      script: `${where}: plain scripts (\`${script}\`) leave no report. Move its tests to node:test and run them with \`node --test --test-reporter=junit --test-reporter-destination=${fromPkg}\``,
+      vitest: `${where} (Vitest): in its Vitest config, \`test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]\` and \`test.outputFile: { junit: "${fromPkg}" }\`${own}`,
+      jest: `${where} (Jest): in its Jest config, \`reporters: ["default", ["${reporter}", { outputFile: "${fromPkg}" }]]\` (the template's reporter: Jest has no JUnit one built in)${own}`,
+      node: `${where} (node --test): ${dir ? "add a" : "init added the"} \`style:test\` script, \`${nodeTestScript(script, fromPkg)}\`, which runs the tests as \`test\` does and writes the report (node --test doesn't create its directory, and ${DIR}/.gates/ isn't committed); \`test\` stays as it is`,
+      script: `${where}: plain scripts (\`${script}\`) leave no report. Move its tests to node:test and run them with \`mkdir -p ${path.posix.dirname(fromPkg)} && node --test ${NODE_REPORTERS(fromPkg)} <test files>\``,
       unknown: `${where}: its runner isn't recognized (\`${script}\`); make it write JUnit XML to \`${fromPkg}\``,
     }[runner];
   });
@@ -782,7 +819,7 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     locked
       ? `6. A change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lockWith("--ci")}\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}). To change a migration the branch already locked, drop its line from the lock and lock again.`
       : `6. Before the first release, run \`${cmd().lockWith("--migrations")}\` once and commit ${DIR}/locks/. From then on a change that adds a migration runs \`${cmd().lock}\` as its last step and commits the lock with it; CI runs \`${cmd().lockWith("--ci")}\`, which fails on a migration that isn't recorded (${CI_EXAMPLE}).`,
-    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   Then run the tests and \`${cmd().lock}\`: the first run writes ${DIR}/locks/tests.lock; commit it. From then on a change that adds tests runs them, then \`${cmd().lock}\` (it only adds), and commits ${DIR}/locks/tests.lock with them. A test removed on purpose leaves the lock through \`${cmd().lockWith("--accept-removals")}\`, after running its suite: a person's call, which the protect hook refuses to agents. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().lockWith("--ci")}\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
+    `7. Make the test run leave a report per stack, so BE-026 can tell when a test disappears or is skipped (paths: \`testReports\` in ${DIR}/project.json):${testReportsFor(found, configured).how.map((h) => `\n   - ${h}`).join("")}\n   Then run ${runTests(found)} and \`${cmd().lock}\`: the first run writes ${DIR}/locks/tests.lock; commit it. From then on a change that adds tests runs ${runTests(found)}, then \`${cmd().lock}\` (it only adds), and commits ${DIR}/locks/tests.lock with them. A test removed on purpose leaves the lock through \`${cmd().lockWith("--accept-removals")}\`, after running its suite: a person's call, which the protect hook refuses to agents. Locally \`${cmd().run} tests\` checks the suites that ran. After CI's full test run, \`${cmd().lockWith("--ci")}\` fails on a locked test that didn't run or was skipped, and on a test that ran but isn't locked (${CI_EXAMPLE}).`,
     ...(notes.length ? ["", "## Notes", "", ...notes.map((n) => `- ${n}`)] : []),
     "",
   ].join("\n");
@@ -796,13 +833,15 @@ function adoptionReport(found, measured, { locked, by, levels = null, configured
     ],
     [
       install ? `commit ${DIR}/ with its package-lock.json (already installed here)` : `npm --prefix ${DIR} install (writes package-lock.json), then commit ${DIR}/ with it`,
-      `after a fresh clone: ${cmd().install}; in CI also ${cmd().check}, and after the tests ${cmd().lockWith("--ci")}`,
+      `after a fresh clone: ${cmd().install}; in CI also ${cmd().check}, then ${runTests(found) === "the tests" ? "the tests" : cmd().test} and ${cmd().lockWith("--ci")}`,
       ...(warned.length ? [`fix the findings, or turn rules down with ${cmd().run} level (a reason is required)`] : []),
       found.apis.length ? `add the x- extensions to ${found.apis.length > 1 ? "each API spec" : "the API spec"}` : `export the API spec to a file and list it in apis in ${DIR}/project.json (how, per service: ${DIR}/ADOPTION.md)`,
       lockNow
         ? `in each change that adds a migration: ${cmd().lock}, and commit the lock`
         : `before the first release: ${cmd().lockWith("--migrations")}, then ${cmd().lock} in each change that adds one`,
-      `make the tests write their reports, run them, then ${cmd().lock} to record them in ${DIR}/locks/tests.lock (BE-026: ${DIR}/ADOPTION.md, step 7)`,
+      runTests(found) === "the tests"
+        ? `make the tests write their reports, run them, then ${cmd().lock} to record them in ${DIR}/locks/tests.lock (BE-026: ${DIR}/ADOPTION.md, step 7)`
+        : `${cmd().test} runs the tests and writes their reports (check ${DIR}/ADOPTION.md, step 7), then ${cmd().lock} records them in ${DIR}/locks/tests.lock (BE-026)`,
     ],
     `${DIR}/ADOPTION.md`,
   );
@@ -924,7 +963,7 @@ function planUpgrade() {
   planAgents();
   planHook();
   planSkill();
-  planScripts();
+  planScripts(found);
   globalThis.upgradeState = { legacy, added, addedSpecs: addedApis.map((a) => a.spec), locking: legacy || isLocking(), unprotectedNotes, proj, existing };
 }
 

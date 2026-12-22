@@ -49,6 +49,7 @@ Init also adds three scripts to the project's `package.json`, when it has one
 | Script | Runs |
 |---|---|
 | `npm run style:check` | `style check` |
+| `npm run style:test` | The project's tests, run so they write the reports BE-026 reads; `test` stays as it is (TypeScript; `.style/ADOPTION.md`, step 7) |
 | `npm run style:lock` | `style lock`: record a change's new migrations and tests; `-- --migrations`, `-- --accept-removals`, `-- --ci` pass its flags |
 | `npm run style:install` | `npm --prefix .style ci`: after a fresh clone, and in CI |
 | `npm run style -- <command>` | any `style` command, e.g. `npm run style -- tests` |

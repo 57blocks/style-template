@@ -606,17 +606,24 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   lk2("svc/src/app.ts", "export const x = 1;\n");
   lk2("svc/migrations/0001_init.sql", "SELECT 1;\n");
   // A pnpm project: the reports name the commands the way pnpm runs them.
-  lk2("package.json", JSON.stringify({ name: "p" }));
+  lk2("package.json", JSON.stringify({ name: "p", scripts: { test: 'node --test "test/**/*.test.ts"' } }));
   lk2("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
   const rl = init(locked, ["--lock"]);
   const lockedAdoption = existsSync(path.join(locked, ".style/ADOPTION.md")) ? readFileSync(path.join(locked, ".style/ADOPTION.md"), "utf8") : "";
   if (!lockedAdoption.includes("`pnpm style:lock`") || !lockedAdoption.includes("`pnpm style:install`") || lockedAdoption.includes("npm run style"))
     problems.push("init (pnpm): ADOPTION.md doesn't give the commands as pnpm runs them");
+  // The tests write their reports through style:test, which creates the
+  // report's directory (node --test doesn't); the project's own test stays.
+  const lockedScripts = JSON.parse(readFileSync(path.join(locked, "package.json"), "utf8")).scripts ?? {};
+  if (lockedScripts["style:test"] !== 'mkdir -p .style/.gates/reports/ts && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.style/.gates/reports/ts/root.xml "test/**/*.test.ts"' || lockedScripts.test !== 'node --test "test/**/*.test.ts"')
+    problems.push(`init: package.json's style:test and test are ${JSON.stringify(lockedScripts)}; want test as it was and style:test writing the report`);
+  if (!lockedAdoption.includes("init added the `style:test` script") || !rl.stdout.includes("pnpm style:test runs the tests"))
+    problems.push("init: ADOPTION.md or the console doesn't say style:test runs the tests that write the reports");
   // A project with no findings isn't told to fix them; CI's lock check and the
   // first tests lock are named, in the console and in the report.
   if (!lockedAdoption.includes("2. Every rule passes today") || rl.stdout.includes("fix the findings"))
     problems.push("init (no findings): the report or the console still says to fix findings");
-  if (!rl.stdout.includes("pnpm style:lock --ci") || !rl.stdout.includes("then pnpm style:lock to record them") || !lockedAdoption.includes("the first run writes .style/locks/tests.lock"))
+  if (!rl.stdout.includes("pnpm style:lock --ci") || !rl.stdout.includes("then pnpm style:lock records them") || !lockedAdoption.includes("the first run writes .style/locks/tests.lock"))
     problems.push("init: the console or ADOPTION.md doesn't say CI runs lock --ci, or how the first tests lock is written");
   if (rl.status !== 0 || !existsSync(path.join(locked, ".style/locks/svc/migrations.lock"))) problems.push(`init --lock: didn't lock the migrations (exit ${String(rl.status)}): ${rl.stderr.trim()}`);
   lk2("svc/migrations/audit/0001_audit.sql", "SELECT 1;\n");

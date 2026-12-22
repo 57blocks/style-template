@@ -314,7 +314,7 @@ node tooling/scripts/gate.mjs check --reset
 
 在 `.style/` 之外，它只在 AGENTS.md 里追加规则一节（放在标记之间），并把保护 hook 加进 `.claude/settings.json`，这两处都是 agent 会读取的位置。它从不往项目自己的目录里写文件，从不覆盖已有文件，已经接入过的项目会拒绝再次运行；`--dry-run` 只列出会写哪些文件。
 
-`--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.6`）、registry 上的版本，或者一个 tarball。不传时，init 沿用它自己被运行时的地址：`npx github:<org>/style-template#v0.2.6 init` 会让 `.style/` 固定到同一个地址，项目自己的依赖里不会多出任何东西。（如果先把模板装进了项目，init 会固定到 package.json 里的那个地址，报告会提示删掉这个根依赖：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。）两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check`、`style:lock` 和 `style:install` 三个 script（已有同名的保留原样），所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
+`--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.6`）、registry 上的版本，或者一个 tarball。不传时，init 沿用它自己被运行时的地址：`npx github:<org>/style-template#v0.2.6 init` 会让 `.style/` 固定到同一个地址，项目自己的依赖里不会多出任何东西。（如果先把模板装进了项目，init 会固定到 package.json 里的那个地址，报告会提示删掉这个根依赖：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。）两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check`、`style:lock` 和 `style:install`，TypeScript 测试还会有 `style:test`：运行测试并输出报告（项目自己的 `test` 不变） 三个 script（已有同名的保留原样），所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
 
 | 命令 | 作用 |
 |---|---|
@@ -420,7 +420,7 @@ jobs:
             exit 1
           fi
       - run: npm run style:check
-      - run: npm test # each package writes its report to .style/.gates/reports/
+      - run: npm run style:test # the tests, writing their reports to .style/.gates/reports/
       # The full run: every locked test ran, every test that ran is locked,
       # and every migration is recorded (a directory with no lock is skipped).
       - run: npm run style:lock -- --ci
@@ -434,7 +434,7 @@ jobs:
 |---|---|
 | Vitest | 在它的配置里加 `test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]` 和 `test.outputFile: { junit: "<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml" }` |
 | Jest | 在它的配置里加 `reporters: ["default", ["<rootDir>/<到仓库根目录>/.style/node_modules/style-template/tooling/reporters/jest-junit.cjs", { outputFile: "<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml" }]]` |
-| `node --test` | `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml` |
+| `node --test` | `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml`，并在前面加上 `mkdir -p <到仓库根目录>/.style/.gates/reports/ts &&`：node --test 不会创建这个目录，而 `.style/.gates/` 不提交 |
 
 用文件绝对路径命名的测试（`{filepath}`、模板的 Jest reporter）会被换算成项目内的相对路径，所以同一个测试在任何机器上的 id 都一样。
 

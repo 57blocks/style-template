@@ -484,7 +484,7 @@ any other copy.) With neither, the default is this checkout (`file:`), which wor
 Init installs the template itself; commit `.style/` with its `package-lock.json`,
 and in CI and after a fresh clone run `npm --prefix .style ci` (a version bump
 uses `install`, which updates the lock). A project with a `package.json` also gets
-the scripts `style`, `style:check`, `style:lock` and `style:install` in it (one it already has
+the scripts `style`, `style:check`, `style:lock` and `style:install` in it, and, for TypeScript tests, `style:test`, which runs them so they write their reports (the project's `test` stays as it is) (one it already has
 is kept), so `npm run style:check` is the short form.
 The project then runs the installed template:
 
@@ -683,7 +683,7 @@ jobs:
             exit 1
           fi
       - run: npm run style:check
-      - run: npm test # each package writes its report to .style/.gates/reports/
+      - run: npm run style:test # the tests, writing their reports to .style/.gates/reports/
       # The full run: every locked test ran, every test that ran is locked,
       # and every migration is recorded (a directory with no lock is skipped).
       - run: npm run style:lock -- --ci
@@ -706,7 +706,7 @@ How each TypeScript runner writes its report, one file per package in
 |---|---|
 | Vitest | in its config, `test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]` and `test.outputFile: { junit: "<to the repo>/.style/.gates/reports/ts/<package>.xml" }` |
 | Jest | in its config, `reporters: ["default", ["<rootDir>/<to the repo>/.style/node_modules/style-template/tooling/reporters/jest-junit.cjs", { outputFile: "<to the repo>/.style/.gates/reports/ts/<package>.xml" }]]` |
-| `node --test` | `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<to the repo>/.style/.gates/reports/ts/<package>.xml` |
+| `node --test` | `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<to the repo>/.style/.gates/reports/ts/<package>.xml`, and `mkdir -p <to the repo>/.style/.gates/reports/ts &&` before it: node --test doesn't create the directory, and `.style/.gates/` isn't committed |
 
 Tests named by the file's absolute path (`{filepath}`, the Jest reporter) are
 cut back to the project, so a test's id is the same on every machine.

@@ -27,6 +27,7 @@ npx 从一份临时副本运行 init，项目自己的依赖里不会多出任�
 | Script | 运行 |
 |---|---|
 | `npm run style:check` | `style check` |
+| `npm run style:test` | 运行项目的测试并输出 BE-026 要读的报告；原来的 `test` 不变（TypeScript；见 `.style/ADOPTION.md` 第 7 步） |
 | `npm run style:lock` | `style lock`：记录改动新增的迁移和测试；`-- --migrations`、`-- --accept-removals`、`-- --ci` 传入它的参数 |
 | `npm run style:install` | `npm --prefix .style ci`：新 clone 之后，以及在 CI 里 |
 | `npm run style -- <command>` | 任意 `style` 命令，比如 `npm run style -- tests` |
