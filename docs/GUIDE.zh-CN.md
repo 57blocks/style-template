@@ -314,7 +314,7 @@ node tooling/scripts/gate.mjs check --reset
 
 在 `.style/` 之外，它只在 AGENTS.md 里追加规则一节（放在标记之间），并把保护 hook 加进 `.claude/settings.json`，这两处都是 agent 会读取的位置。它从不往项目自己的目录里写文件，从不覆盖已有文件，已经接入过的项目会拒绝再次运行；`--dry-run` 只列出会写哪些文件。
 
-`--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.7`）、registry 上的版本，或者一个 tarball。不传时，init 沿用它自己被运行时的地址：`npx github:<org>/style-template#v0.2.7 init` 会让 `.style/` 固定到同一个地址，项目自己的依赖里不会多出任何东西。（如果先把模板装进了项目，init 会固定到 package.json 里的那个地址，报告会提示删掉这个根依赖：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。）两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check`、`style:lock` 和 `style:install`，TypeScript 测试还会有 `style:test`：运行测试并输出报告（项目自己的 `test` 不变） 三个 script（已有同名的保留原样），所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
+`--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.7`）、registry 上的版本，或者一个 tarball。不传时，init 沿用它自己被运行时的地址：`npx github:<org>/style-template#v0.2.7 init` 会让 `.style/` 固定到同一个地址，项目自己的依赖里不会多出任何东西。（如果先把模板装进了项目，init 会固定到 package.json 里的那个地址，报告会提示删掉这个根依赖：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。）两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check`、`style:lock` 和 `style:install`，TypeScript 测试还会有 `style:test`：运行测试并输出报告（项目自己的 `test` 不变）。这些 script 归模板所有，init 和 upgrade 会覆盖同名的，所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
 
 | 命令 | 作用 |
 |---|---|
@@ -351,7 +351,7 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 1. 探测技术栈及其源码目录（monorepo 里每个包都算，测试工程不算）、所有迁移目录（包括 `migrations/<数据库>/`）和所有 OpenAPI spec（每个 spec 是 `apis` 中的一项），写进 `.style/project.json`。技术栈靠这些文件识别：go.mod、pyproject.toml（或 Python 代码旁边的 setup.py / requirements.txt）、tsconfig.json、build.gradle(.kts) 或 pom.xml；纯 JavaScript 不在覆盖范围内。迁移靠文件名识别：`V1__x.sql`、`0001_x.sql`（`.ts`、`.js`、`.py`），要在带 `migration(s)` 的路径下或 Drizzle 的 journal 旁边；`<version>_x/migration.sql`（Prisma）；`0001_x.up.sql`（golang-migrate）；Alembic 的 revision。猜错了或者漏了就改这个文件。
 2. 不锁定迁移，开发中的项目仍然可以改写它们；第一次发布之前运行 `style lock --migrations`（见第 7 节"什么时候开始锁定"）。已经上线的项目加 `--lock`，把现有的全部迁移锁定为基线。今天之前的修改它无从得知；此后，已锁定迁移里的问题不再报告，因为它们无法修复。
 3. 测量，所有规则都保持 error：调低哪些规则、为什么调低，由项目自己决定。`.style/levels.json` 以 error 级别列出每条不通过的规则，附问题数，不带日期；报告给出调低它们的命令 `style level <ids> warn --reason=… --for=90d`（天数由 `--grace-days` 设置）。之后可以用 `style level --baseline` 按检查结果重新生成这份列表。
-4. 生成 `.style/ADOPTION.md`（只有英文版）：发现了什么、哪些规则有问题，以及需要人来完成的事：spec 的 `x-` 扩展、有了契约测试之后在 `project.json` 里设置每个 API 的 `tests`、对照 linter 配置、接入 CI。如果项目的 `.gitignore` 忽略了 `.claude/settings.json`，它也会指出来，因为这样 hook 只在一台机器上生效；如果没有任何文件匹配 BE-001 和 BE-005 的 handler glob，它也会提示：请在 `project.json` 的 `layers.handlers` 里列出你们的 handler（见 RULES.zh-CN.md 的"Node 库"一节）。没有 spec 文件时，它会按每个服务的框架说明怎么导出：如果 Nest 的 `SwaggerModule` 已经在生成 spec，就指出是哪个文件、哪个路由返回 JSON；否则说明怎么加上（NestJS、Fastify、Express、FastAPI、Gin、Spring Boot）。提交每个 spec，它的路由变化时重新生成；由代码生成的 spec 要在 CI 里检查它和代码一致（见第 13 节）。针对 BE-026，它还会说明每个技术栈的测试怎么输出报告。TypeScript 的报告放在一个目录 `.style/.gates/reports/ts/` 里，每个包一个文件：monorepo 里的包各自运行测试，测试框架也常常不同。它会列出每个有 test script 的包和它的测试框架：Vitest 用自带的 junit reporter，Jest 用模板提供的 reporter（`tooling/reporters/jest-junit.cjs`，Jest 没有内置的），`node --test` 用它的 junit reporter；测试是普通脚本的，会提示迁移到 `node:test`。
+4. 生成 `.style/ADOPTION.md`（只有英文版）：发现了什么、哪些规则有问题，以及需要人来完成的事：spec 的 `x-` 扩展、有了契约测试之后在 `project.json` 里设置每个 API 的 `tests`、对照 linter 配置、接入 CI。如果项目的 `.gitignore` 忽略了 `.claude/settings.json`，它也会指出来，因为这样 hook 只在一台机器上生效；如果没有任何文件匹配 BE-001 和 BE-005 的 handler glob，它也会提示：请在 `project.json` 的 `layers.handlers` 里列出你们的 handler（见 RULES.zh-CN.md 的"Node 库"一节）。没有 spec 文件时，它会按每个服务的框架说明怎么导出：如果 Nest 的 `SwaggerModule` 已经在生成 spec，就指出是哪个文件、哪个路由返回 JSON；否则说明怎么加上（NestJS、Fastify、Express、FastAPI、Gin、Spring Boot）。提交每个 spec，它的路由变化时重新生成；由代码生成的 spec 要在 CI 里检查它和代码一致（见第 13 节）。针对 BE-026，它还会说明每个技术栈的测试怎么输出报告。TypeScript 的报告放在一个目录 `.style/.gates/reports/ts/` 里，每个包一个文件：monorepo 里的包各自运行测试，测试框架也常常不同。它会列出每个有 test script 的包、它的测试框架（Vitest、Jest、Mocha、`node --test`、`bun test`），以及 init 为它加的 `style:test` 脚本（见第 13 节）；测试是普通脚本的，会提示迁移到 `node:test`。
 
 
 在信任"检查通过"之前，先读一下 [RULES.zh-CN.md 的"支持边界"](../rules/RULES.zh-CN.md#支持边界)：不适用于你们框架或数据库的规则，什么都不会报。
@@ -428,15 +428,17 @@ jobs:
 
 锁在开发者自己的机器上、在需要它的那个改动里用一个命令生成：跑完改动涉及的测试后，`style lock` 记录新迁移和新测试。它只追加，所以 agent 也可以运行；本次跑过的测试套件里如果少了已锁定的测试，或有测试被跳过，它会拒绝写入。有意删除的测试，要在它所在的套件跑过之后（或者文件已经删掉），通过 `style lock --accept-removals` 从锁里去掉：这会放松检查，所以是人的决定，protect hook 不允许 agent 运行它。本地运行只检查这次跑过的测试套件，所以跑受影响的测试就够了。两个分支都新增了测试时，`tests.lock` 可能冲突：两边的行都保留即可。
 
-各个 TypeScript 测试框架怎么输出报告，每个包一个文件，放在 `.style/.gates/reports/ts/` 里（路径相对于包所在的目录）：
+init 会加一个 `style:test` 脚本，运行每个包的测试并输出报告，每个包一个文件，放在 `.style/.gates/reports/ts/` 里（下表的 `<report>`，路径相对于包所在的目录）。项目自己的 `test` 脚本和测试框架的配置都不改：reporter 通过命令行参数传入；测试框架自带的 reporter 写不出文件名时，用模板自己的。workspace 里每个包各有一个，根目录的 `style:test` 依次运行它们。
 
-| 测试框架 | 加上 |
+| 测试框架 | `style:test` |
 |---|---|
-| Vitest | 在它的配置里加 `test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]` 和 `test.outputFile: { junit: "<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml" }` |
-| Jest | 在它的配置里加 `reporters: ["default", ["<rootDir>/<到仓库根目录>/.style/node_modules/style-template/tooling/reporters/jest-junit.cjs", { outputFile: "<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml" }]]` |
-| `node --test` | `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<到仓库根目录>/.style/.gates/reports/ts/<包名>.xml`，并在前面加上 `mkdir -p <到仓库根目录>/.style/.gates/reports/ts &&`：node --test 不会创建这个目录，而 `.style/.gates/` 不提交 |
+| Vitest | `STYLE_JUNIT_FILE=<report> vitest run --reporter=default --reporter=<到仓库根目录>/.style/node_modules/style-template/tooling/reporters/vitest-junit.mjs` |
+| Jest | `STYLE_JUNIT_FILE=<report> jest --reporters=default --reporters=<到仓库根目录>/.style/node_modules/style-template/tooling/reporters/jest-junit.cjs`（Jest 没有内置的 JUnit reporter） |
+| Mocha | `STYLE_JUNIT_FILE=<report> mocha … --reporter <到仓库根目录>/.style/node_modules/style-template/tooling/reporters/mocha-junit.cjs`（同时照常输出 spec 格式；Mocha 自带的 xunit 不写文件名） |
+| `node --test` | `mkdir -p <report 所在目录> && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<report> …`：node --test 不会创建这个目录，而 `.style/.gates/` 不提交 |
+| `bun test` | 只在根目录运行：`mkdir -p .style/.gates/reports/ts && bun test --reporter=junit --reporter-outfile=.style/.gates/reports/ts/root.xml`。Bun 写的文件路径相对于它运行的目录，而在根目录运行 `bun test` 能找到所有包的测试 |
 
-用文件绝对路径命名的测试（`{filepath}`、模板的 Jest reporter）会被换算成项目内的相对路径，所以同一个测试在任何机器上的 id 都一样。
+配置里已经输出 JUnit XML 的包，`style:test` 就是它原来的测试命令。其他技术栈：Python 运行 `pytest --junitxml=<report>`（pytest 也能运行 unittest 的测试）；Go 用 `go test -json`；Gradle 和 Maven 本来就输出 JUnit XML。用文件绝对路径命名的测试会换算成项目内的相对路径，所以同一个测试在任何机器上的 id 都一样；用 JS 写的测试保留 `.js` 文件名。
 
 ## 14. 常见问题
 

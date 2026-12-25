@@ -22,7 +22,7 @@ npx 从一份临时副本运行 init，项目自己的依赖里不会多出任�
 
 迁移一开始不锁定：项目还在开发时，迁移仍然可以修改。第一次发布之前运行一次 `npm run style:lock -- --migrations` 并提交 `.style/locks/`；此后已记录的迁移永远不再修改（BE-007）。已经上线的项目运行 init 时改加 `--lock`，把现有的迁移锁定为基线。
 
-如果项目有 `package.json`，init 还会往里加三个 script（已有同名 script 时保留原样）：
+如果项目有 `package.json`，init 还会往里加下面这些 script。它们归模板所有：init 和 `style upgrade` 会覆盖同名的 script；workspace 里每个有测试的包还会有自己的 `style:test`：
 
 | Script | 运行 |
 |---|---|

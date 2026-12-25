@@ -168,6 +168,43 @@ test("junit: an absolute classname (Vitest's {filepath}) is cut back to the proj
   assert.deepEqual(junitTests(xml, "/repo"), [{ id: "clients/web/test/a.spec.tsx::a > b", status: "run" }]);
 });
 
+test("the Vitest reporter names tests like Vitest's own, by their file in the project (Vitest 3+ and 1-2)", async () => {
+  const { default: Reporter } = await import("../reporters/vitest-junit.mjs");
+  const root = sandbox();
+  const file = path.join(root, "packages/a/test/x.test.ts");
+  const out = path.join(root, ".style/.gates/reports/ts/packages-a.xml");
+  const want = [
+    { id: "packages/a/test/x.test.ts::outer > adds", status: "run" },
+    { id: "packages/a/test/x.test.ts::outer > later", status: "skipped" },
+  ];
+  process.env.STYLE_JUNIT_FILE = out;
+  try {
+    const test = (fullName, state, mode = "run") => ({ fullName, options: { mode }, result: () => ({ state }) });
+    new Reporter().onTestRunEnd([{ moduleId: file, children: { allTests: () => [test("outer > adds", "passed"), test("outer > later", "skipped", "todo")] } }]);
+    assert.deepEqual(readReports(out, root), want);
+    new Reporter().onFinished([
+      { filepath: file, tasks: [{ type: "suite", name: "outer", tasks: [{ type: "test", name: "adds", mode: "run", result: { state: "pass" } }, { type: "test", name: "later", mode: "todo" }] }] },
+    ]);
+    assert.deepEqual(readReports(out, root), want);
+  } finally {
+    delete process.env.STYLE_JUNIT_FILE;
+  }
+  assert.throws(() => new Reporter(), /STYLE_JUNIT_FILE/);
+});
+
+test("junit: bun's file-level suite isn't repeated, and a test written in JS keeps its .js name", () => {
+  const root = sandbox();
+  mkdirSync(path.join(root, "test"));
+  writeFileSync(path.join(root, "test/plain.test.js"), "");
+  const xml = `<testsuites><testsuite name="test/a.test.ts" file="test/a.test.ts"><testsuite name="outer" file="test/a.test.ts">
+    <testcase name="adds" classname="outer" file="test/a.test.ts"/></testsuite></testsuite>
+    <testsuite name="x"><testcase classname="${path.join(root, "test/plain.test.js")}" name="works"/></testsuite></testsuites>`;
+  assert.deepEqual(junitTests(xml, root), [
+    { id: "test/a.test.ts::outer::adds", status: "run" },
+    { id: "test/plain.test.js::works", status: "run" },
+  ]);
+});
+
 // Two Go packages: a local run may cover only one of them.
 const inPkg = (pkg, Action, Test) => JSON.stringify({ Action, Package: `example.com/${pkg}`, Test });
 

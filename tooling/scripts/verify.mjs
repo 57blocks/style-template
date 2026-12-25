@@ -532,11 +532,11 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     if (existsSync(path.join(old, ".style/locks"))) problems.push("init (existing): locked the migrations without --lock");
     if (!r2.stdout.includes("not locked: run lock --migrations before the first release")) problems.push("init (existing): doesn't say the migrations are not locked");
     if (/^#|\|---|`/m.test(r2.stdout) || !r2.stdout.includes("Full report: .style/ADOPTION.md")) problems.push("init (existing): the console output is Markdown, or doesn't point at the report");
-    // npm scripts join the project's package.json; one it already has is kept.
+    // npm scripts join the project's package.json, replacing older ones.
     const rootPkg = readFileSync(path.join(old, "package.json"), "utf8");
     const scripts = JSON.parse(rootPkg).scripts ?? {};
     if (scripts.style !== ".style/node_modules/.bin/style" || scripts["style:install"] !== "npm --prefix .style ci" || scripts["style:lock"] !== ".style/node_modules/.bin/style lock") problems.push(`init (existing): package.json scripts are ${JSON.stringify(scripts)}`);
-    if (scripts["style:check"] !== "echo ours" || !r2.stdout.includes("already has style:check")) problems.push("init (existing): replaced the project's own style:check script, or didn't say it kept it");
+    if (scripts["style:check"] !== ".style/node_modules/.bin/style check") problems.push("init (existing): an older style:check wasn't replaced: the style scripts are the template's own");
     if (!rootPkg.startsWith('{\n    "scripts"') || JSON.parse(rootPkg).devDependencies?.[tplName] !== gitSpec) problems.push("init (existing): package.json lost its indentation or its dependencies");
     // Init turns nothing down: every rule starts at error, the project decides.
     if (Object.keys(readJson(path.join(old, ".style/levels.json")) ?? {}).join() !== "$comment") problems.push("init (existing): levels.json turns rules down; every rule should start at error");
@@ -548,10 +548,13 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
       problems.push("init (existing): ADOPTION.md doesn't give the setup step for a fresh clone");
     if (!adoption.includes(`package.json still has ${tplName} in devDependencies`) || !adoption.includes(`npm uninstall ${tplName}`))
       problems.push("init (existing): ADOPTION.md doesn't say to remove the root dependency on the template");
-    // TypeScript test reports: a directory, one file per package, with the
-    // template's reporter for a Jest package.
-    if (p2.testReports?.ts !== ".style/.gates/reports/ts" || !adoption.includes(`"<rootDir>/../.style/node_modules/${tplName}/tooling/reporters/jest-junit.cjs", { outputFile: "../.style/.gates/reports/ts/svc.xml" }`))
-      problems.push(`init (existing): testReports.ts is ${String(p2.testReports?.ts)}, or ADOPTION.md doesn't give the Jest package the template's reporter`);
+    // TypeScript test reports: a directory, one file per package. A Jest
+    // package gets a style:test with the template's reporter on the command
+    // line (its Jest config stays as it is), and the root's runs it.
+    const svcTest = JSON.parse(readFileSync(path.join(old, "svc/package.json"), "utf8")).scripts ?? {};
+    const wantSvc = `STYLE_JUNIT_FILE=../.style/.gates/reports/ts/svc.xml c8 jest --runInBand --reporters=default --reporters=../.style/node_modules/${tplName}/tooling/reporters/jest-junit.cjs`;
+    if (p2.testReports?.ts !== ".style/.gates/reports/ts" || svcTest["style:test"] !== wantSvc || svcTest.test !== "c8 jest --runInBand" || scripts["style:test"] !== "npm run style:test --workspaces --if-present" || !adoption.includes("init added the `style:test` script"))
+      problems.push(`init (existing): testReports.ts is ${String(p2.testReports?.ts)}, or the Jest package's scripts are ${JSON.stringify(svcTest)} and the root's style:test ${String(scripts["style:test"])}; want the template's reporter on the command line`);
     // .style/'s notes aren't protected; what defines passing is.
     const prot = readJson(path.join(old, ".style/protected.json"))?.paths ?? [];
     if (prot.includes(".style/**") || !prot.includes(".style/*.json") || !prot.includes(".style/locks/**")) problems.push(`init (existing): protected.json paths are ${JSON.stringify(prot)}`);
@@ -594,6 +597,10 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   if (existsSync(path.join(old, ".style/locks"))) problems.push("init --upgrade: locked a new migrations directory in a project that doesn't lock yet");
   if (!readopted.includes("`svc`: writes its report already (`jest.config.cjs`)") || readopted.includes("tooling/reporters/jest-junit.cjs"))
     problems.push("init --upgrade: ADOPTION.md asks a package that writes its report already to add one");
+  // style:test is the template's own: upgrade brings it up to date, here to
+  // the package's command as it is, now that its config writes the report.
+  if (JSON.parse(readFileSync(path.join(old, "svc/package.json"), "utf8")).scripts?.["style:test"] !== "c8 jest --runInBand")
+    problems.push("init --upgrade: a package's style:test wasn't brought up to date");
   if (!readopted.includes("Add to CODEOWNERS: `/.style/*.json"))
     problems.push("init --upgrade: ADOPTION.md lost the CODEOWNERS note while no CODEOWNERS names .style/");
   // With --lock, init locks the migrations; upgrade then locks a new directory too.
@@ -619,6 +626,19 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     problems.push(`init: package.json's style:test and test are ${JSON.stringify(lockedScripts)}; want test as it was and style:test writing the report`);
   if (!lockedAdoption.includes("init added the `style:test` script") || !rl.stdout.includes("pnpm style:test runs the tests"))
     problems.push("init: ADOPTION.md or the console doesn't say style:test runs the tests that write the reports");
+  // A Vitest project whose config names no reporter: style:test gives the
+  // template's on the command line, so the first run writes a report. An
+  // older style:test is replaced: the script is the template's own.
+  const vt = mkdtempSync(path.join(tmpdir(), "init-vitest-"));
+  mkdirSync(path.join(vt, "src"));
+  writeFileSync(path.join(vt, "src/app.ts"), "export const x = 1;\n");
+  writeFileSync(path.join(vt, "tsconfig.json"), "{}\n");
+  writeFileSync(path.join(vt, "vitest.config.ts"), "export default {};\n");
+  writeFileSync(path.join(vt, "package.json"), JSON.stringify({ name: "v", scripts: { test: "vitest run", "style:test": "vitest run" } }));
+  init(vt, []);
+  const vtScripts = JSON.parse(readFileSync(path.join(vt, "package.json"), "utf8")).scripts ?? {};
+  if (vtScripts["style:test"] !== `STYLE_JUNIT_FILE=.style/.gates/reports/ts/root.xml vitest run --reporter=default --reporter=./.style/node_modules/${tplName}/tooling/reporters/vitest-junit.mjs` || vtScripts.test !== "vitest run")
+    problems.push(`init (Vitest, no reporter in its config): package.json's style:test and test are ${JSON.stringify(vtScripts)}; want style:test to write the report`);
   // A project with no findings isn't told to fix them; CI's lock check and the
   // first tests lock are named, in the console and in the report.
   if (!lockedAdoption.includes("2. Every rule passes today") || rl.stdout.includes("fix the findings"))

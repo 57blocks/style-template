@@ -484,8 +484,8 @@ any other copy.) With neither, the default is this checkout (`file:`), which wor
 Init installs the template itself; commit `.style/` with its `package-lock.json`,
 and in CI and after a fresh clone run `npm --prefix .style ci` (a version bump
 uses `install`, which updates the lock). A project with a `package.json` also gets
-the scripts `style`, `style:check`, `style:lock` and `style:install` in it, and, for TypeScript tests, `style:test`, which runs them so they write their reports (the project's `test` stays as it is) (one it already has
-is kept), so `npm run style:check` is the short form.
+the scripts `style`, `style:check`, `style:lock` and `style:install` in it, and, for TypeScript tests, `style:test`, which runs them so they write their reports (the project's `test` stays as it is). They are the
+template's own: init and upgrade replace one of the same name. So `npm run style:check` is the short form.
 The project then runs the installed template:
 
 | Command | Does |
@@ -569,10 +569,9 @@ The project keeps its code, build and linters. Init:
    For BE-026 it says how each stack's test run writes its report. TypeScript
    reports go in a directory, `.style/.gates/reports/ts/`, one file per
    package: a monorepo's packages run their own tests, often with different
-   runners. It names each package with a test script and its runner: Vitest
-   gets its junit reporter, Jest the template's
-   (`tooling/reporters/jest-junit.cjs`: Jest has none built in), `node --test`
-   its junit reporter, and tests that are plain scripts are told to move to
+   runners. It names each package with a test script, its runner (Vitest,
+   Jest, Mocha, `node --test`, `bun test`) and the `style:test` script init
+   added for it (section 13); tests that are plain scripts are told to move to
    `node:test`.
 
 
@@ -699,17 +698,27 @@ person's call, and the protect hook refuses it to agents. A local run checks
 only the suites it ran, so running the affected tests is enough. Two branches that both add tests may conflict in
 `tests.lock`: keep both sides' lines.
 
-How each TypeScript runner writes its report, one file per package in
-`.style/.gates/reports/ts/` (paths from the package's directory):
+Init adds a `style:test` script that runs each package's tests so they write
+their report, one file per package in `.style/.gates/reports/ts/` (`<report>`
+below, from the package's directory). The project's `test` script and its
+runner configuration stay as they are: the reporters go on the command line,
+the template's own where the runner's would name no file. In a workspace each
+package gets one, and the root's runs them all.
 
-| Runner | Add |
+| Runner | `style:test` |
 |---|---|
-| Vitest | in its config, `test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]` and `test.outputFile: { junit: "<to the repo>/.style/.gates/reports/ts/<package>.xml" }` |
-| Jest | in its config, `reporters: ["default", ["<rootDir>/<to the repo>/.style/node_modules/style-template/tooling/reporters/jest-junit.cjs", { outputFile: "<to the repo>/.style/.gates/reports/ts/<package>.xml" }]]` |
-| `node --test` | `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<to the repo>/.style/.gates/reports/ts/<package>.xml`, and `mkdir -p <to the repo>/.style/.gates/reports/ts &&` before it: node --test doesn't create the directory, and `.style/.gates/` isn't committed |
+| Vitest | `STYLE_JUNIT_FILE=<report> vitest run --reporter=default --reporter=<to the repo>/.style/node_modules/style-template/tooling/reporters/vitest-junit.mjs` |
+| Jest | `STYLE_JUNIT_FILE=<report> jest --reporters=default --reporters=<to the repo>/.style/node_modules/style-template/tooling/reporters/jest-junit.cjs` (Jest has no JUnit reporter built in) |
+| Mocha | `STYLE_JUNIT_FILE=<report> mocha … --reporter <to the repo>/.style/node_modules/style-template/tooling/reporters/mocha-junit.cjs` (it prints the spec output too; Mocha's xunit names no file) |
+| `node --test` | `mkdir -p <report's directory> && node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=<report> …`: node --test doesn't create the directory, and `.style/.gates/` isn't committed |
+| `bun test` | from the root only: `mkdir -p .style/.gates/reports/ts && bun test --reporter=junit --reporter-outfile=.style/.gates/reports/ts/root.xml`. Bun names files relative to where it runs, and `bun test` at the root finds every package's tests |
 
-Tests named by the file's absolute path (`{filepath}`, the Jest reporter) are
-cut back to the project, so a test's id is the same on every machine.
+A package whose config already writes JUnit XML keeps its test command as its
+`style:test`. Other stacks: Python runs `pytest --junitxml=<report>` (pytest
+runs unittest tests too); Go writes `go test -json`; Gradle and Maven already
+write JUnit XML. Tests named by the file's absolute path are cut back to the
+project, so a test's id is the same on every machine; a test written in JS
+keeps its `.js` name.
 
 ## 14. Troubleshooting
 

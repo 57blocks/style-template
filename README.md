@@ -43,8 +43,10 @@ once and commit `.style/locks/`; from then on a recorded migration never
 changes (BE-007). A project already in production runs init with `--lock` instead,
 which locks today's migrations as the baseline.
 
-Init also adds three scripts to the project's `package.json`, when it has one
-(a script of the same name is kept):
+Init also adds these scripts to the project's `package.json`, when it has one.
+They are the template's own: init and `style upgrade` replace a script of the
+same name, and in a workspace each package that runs tests gets its own
+`style:test`:
 
 | Script | Runs |
 |---|---|

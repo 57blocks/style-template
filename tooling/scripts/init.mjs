@@ -208,7 +208,7 @@ const HOOK_COMMAND = `node "$CLAUDE_PROJECT_DIR/${DIR}/node_modules/${PKG_JSON.n
 const AGENTS_HOOK = `node "$CLAUDE_PROJECT_DIR/${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/agents-hook.mjs"`;
 // Short commands in the project's own package.json, when it has one: npm run puts
 // only the root node_modules/.bin on PATH, so the scripts name the full path once.
-// A script of the same name the project already has is kept, with a note.
+// They are the template's own: one of the same name is replaced.
 const SCRIPTS = { style: STYLE_BIN, "style:check": `${STYLE_BIN} check`, "style:lock": `${STYLE_BIN} lock`, "style:install": `npm --prefix ${DIR} ci` };
 let scripted = false;
 function planScripts(found = null) {
@@ -223,19 +223,20 @@ function planScripts(found = null) {
   }
   scripted = true;
   pkg.scripts ??= {};
-  const kept = [];
   let changed = false;
   // style:test runs the tests so that they write their reports, and leaves the
-  // project's own test script as it is (other tools and people run that).
-  const test = found ? styleTestScript(found) : null;
-  const scripts = test ? { ...SCRIPTS, "style:test": test } : SCRIPTS;
+  // project's own test script as it is (other tools and people run that). In
+  // a workspace each package that runs tests gets its own, which the root's runs.
+  const tests = found ? styleTestScripts(found, reportsTarget()) : {};
+  for (const [dir, command] of Object.entries(tests)) if (dir) addPackageScript(dir, command);
+  const scripts = tests[""] ? { ...SCRIPTS, "style:test": tests[""] } : SCRIPTS;
+  // The style scripts are the template's own: init and upgrade keep them current.
   for (const [name, command] of Object.entries(scripts)) {
-    if (pkg.scripts[name] === undefined) {
+    if (pkg.scripts[name] !== command) {
       pkg.scripts[name] = command;
       changed = true;
-    } else if (pkg.scripts[name] !== command) kept.push(name);
+    }
   }
-  if (kept.length) notes.push(`package.json already has ${kept.join(", ")}; kept as is. The style commands: ${kept.map((n) => `"${n}": "${scripts[n]}"`).join(", ")}.`);
   // A root dependency on the template only bootstraps init: once .style/ holds
   // the project's copy, it is a second version, which npx/pnpm exec would run.
   const field = ["dependencies", "devDependencies", "optionalDependencies"].find((f) => pkg[f]?.[PKG_JSON.name]);
@@ -245,6 +246,28 @@ function planScripts(found = null) {
   const indent = text.match(/^[ \t]+(?=")/m)?.[0] ?? 2;
   if (changed) plan("package.json", `${JSON.stringify(pkg, null, indent)}${text.endsWith("\n") ? "\n" : ""}`, true);
 }
+// testReports.ts as the project has it, else where init puts it.
+function reportsTarget() {
+  try {
+    return JSON.parse(readFileSync(inTarget(`${DIR}/project.json`), "utf8")).testReports?.ts ?? `${DIR}/.gates/reports/ts`;
+  } catch {
+    return `${DIR}/.gates/reports/ts`;
+  }
+}
+
+// A workspace package's style:test, added to its package.json or brought up
+// to date (the script is the template's own).
+function addPackageScript(dir, command) {
+  const rel = `${dir}/package.json`;
+  const text = readFileSync(inTarget(rel), "utf8");
+  const pkg = JSON.parse(text);
+  pkg.scripts ??= {};
+  if (pkg.scripts["style:test"] === command) return;
+  pkg.scripts["style:test"] = command;
+  const indent = text.match(/^[ \t]+(?=")/m)?.[0] ?? 2;
+  plan(rel, `${JSON.stringify(pkg, null, indent)}${text.endsWith("\n") ? "\n" : ""}`, true);
+}
+
 // The project's own package manager, by its lock file.
 function packageManager() {
   if (existsSync(inTarget("pnpm-lock.yaml"))) return "pnpm";
@@ -438,7 +461,7 @@ function planExisting() {
 
 // BE-026 in a project with its own test commands: where each stack's report
 // goes (testReports in project.json), and how to make its test run write it,
-// for ADOPTION.md. Init can't edit those commands; it says what to add.
+// for ADOPTION.md. TypeScript's go into the style:test scripts init adds.
 // JVM builds already write JUnit XML (Gradle and Maven alike), per module.
 // TypeScript gets a directory: a monorepo's packages each run their own tests,
 // often with different runners, so each writes its own file there.
@@ -452,7 +475,7 @@ function testReportsFor(found, configured = {}) {
       how.push(`Go: \`go test -json ./... > ${paths.go}\` (the plain output stays readable with \`node ${DIR}/node_modules/${PKG_JSON.name}/tooling/scripts/go-test-text.mjs ${paths.go}\`)`);
     } else if (stack === "python") {
       paths.python = configured.python ?? `${reports}/python.xml`;
-      how.push(`Python: \`pytest --junitxml=${paths.python}\``);
+      how.push(`Python: run the tests with \`pytest --junitxml=${paths.python}\` (the flag, not the project's pytest configuration). pytest runs unittest tests as they are, so a unittest suite runs that way too`);
     } else if (stack === "ts") {
       paths.ts = configured.ts ?? `${reports}/ts`;
       how.push(...tsReportHow(found, paths.ts, `${reports}/ts`));
@@ -485,19 +508,15 @@ function tsTestPackages(files) {
     .map(({ dir, pkg }) => {
       const script = pkg.scripts.test;
       const deps = Object.keys({ ...rootDeps.dependencies, ...rootDeps.devDependencies, ...pkg.dependencies, ...pkg.devDependencies });
-      const runner = /\bvitest\b/.test(script)
-        ? "vitest"
-        : /\bjest\b/.test(script)
-          ? "jest"
-          : /\bnode\b[^&|;]*--test\b/.test(script)
-            ? "node"
-            : /\b(tsx|ts-node|node)\b/.test(script)
-              ? "script"
-              : deps.includes("vitest")
-                ? "vitest"
-                : deps.includes("jest")
-                  ? "jest"
-                  : "unknown";
+      const named = [
+        ["vitest", /\bvitest\b/],
+        ["jest", /\bjest\b/],
+        ["mocha", /\bmocha\b/],
+        ["bun", /\bbun\s+test\b/],
+        ["node", /\bnode\b[^&|;]*--test\b/],
+        ["script", /\b(tsx|ts-node|node)\b/],
+      ].find(([, re]) => re.test(script));
+      const runner = named?.[0] ?? ["vitest", "jest", "mocha"].find((r) => deps.includes(r)) ?? "unknown";
       return { dir, script, runner, reports: reportingConfig(files, dir, runner, script, pkg) };
     })
     .sort((x, y) => x.dir.localeCompare(y.dir));
@@ -536,50 +555,112 @@ function nodeTestScript(script, file) {
   return `mkdir -p ${path.posix.dirname(file)} && ${script.replace(/\bnode\b([^&|;]*?)--test\b/, (m) => `${m} ${NODE_REPORTERS(file)}`)}`;
 }
 
+// The test script with `args` added to the command that runs the runner (the
+// part of a chain that names it) and `env` set for that command alone. Null
+// when no part names it (a script that calls another script).
+function withRunner(script, runner, args, env = "") {
+  const parts = script.split(/(\s*(?:&&|\|\||;|\|)\s*)/);
+  const i = parts.findIndex((p, n) => n % 2 === 0 && runner.test(p));
+  if (i === -1) return null;
+  parts[i] = `${env}${parts[i].trimEnd()} ${args}`;
+  return parts.join("");
+}
+
+// A package's style:test: its test script, run so that it writes JUnit XML to
+// `file` (relative to the package). The project's runner configuration stays
+// as it is: the reporters go on the command line, the template's own
+// (in .style/) where the runner's would name no file. Null when the runner
+// can't be given one.
+function reportScript({ dir, script, runner, reports }, file) {
+  if (reports) return script;
+  const up = dir ? path.relative(dir, "").split(path.sep).join("/") : ".";
+  const reporters = `${up === "." ? "./" : `${up}/`}${DIR}/node_modules/${PKG_JSON.name}/tooling/reporters`;
+  const env = `STYLE_JUNIT_FILE=${file} `;
+  switch (runner) {
+    case "node":
+      return nodeTestScript(script, file);
+    case "vitest": {
+      // Plain `vitest` watches in a terminal: run once.
+      const once = /\bvitest\s+run\b|--run\b/.test(script) ? script : script.replace(/\bvitest\b/, "vitest run");
+      return withRunner(once, /\bvitest\b/, `--reporter=default --reporter=${reporters}/vitest-junit.mjs`, env);
+    }
+    case "jest":
+      return withRunner(script, /\bjest\b/, `--reporters=default --reporters=${reporters}/jest-junit.cjs`, env);
+    case "mocha":
+      return withRunner(script, /\bmocha\b/, `--reporter ${reporters}/mocha-junit.cjs`, env);
+    case "bun": {
+      // Bun names files relative to where it runs: only from the root are
+      // they the project's paths.
+      const run = dir ? null : withRunner(script, /\bbun\s+test\b/, `--reporter=junit --reporter-outfile=${file}`);
+      return run && `mkdir -p ${path.posix.dirname(file)} && ${run}`;
+    }
+    default:
+      return null;
+  }
+}
+
 // How the report tells a person to run the tests so they write their reports.
 function runTests(found) {
   return cmd().test && found.stacks.includes("ts") && styleTestScript(found) ? `\`${cmd().test}\` (the tests, writing their reports)` : "the tests";
 }
 
-// The root package.json's style:test: the tests run so they write their
-// reports. One package at the root: its test command, with node --test's
-// reporters added (Jest and Vitest get theirs from their config). A
-// workspace: every package's style:test. Null when there is nothing to run.
-function styleTestScript(found) {
-  if (!found.stacks.includes("ts")) return null;
+// Where a package's report goes, from its directory: one file per package in
+// testReports.ts's directory (or the one file an older init set up).
+function reportFile(dir, target) {
+  const file = target.endsWith(".xml") ? target : `${target}/${dir ? dir.replaceAll("/", "-") : "root"}.xml`;
+  const up = dir ? path.relative(dir, "").split(path.sep).join("/") : ".";
+  return up === "." ? file : `${up}/${file}`;
+}
+
+// The style:test scripts init adds: the root's, and in a workspace each
+// package's, which the root's runs. { "": rootScript, "<dir>": script }; empty
+// when there is nothing to run.
+function styleTestScripts(found, target = `${DIR}/.gates/reports/ts`) {
+  if (!found.stacks.includes("ts")) return {};
   const pkgs = tsTestPackages(found.files);
-  if (pkgs.length === 0) return null;
+  if (pkgs.length === 0) return {};
   if (pkgs.length === 1 && pkgs[0].dir === "") {
-    const [{ script, runner }] = pkgs;
-    if (runner === "node") return nodeTestScript(script, `${DIR}/.gates/reports/ts/root.xml`);
-    return runner === "jest" || runner === "vitest" ? script : null;
+    const root = reportScript(pkgs[0], reportFile("", target));
+    return root ? { "": root } : {};
   }
-  return { npm: "npm run style:test --workspaces --if-present", pnpm: "pnpm -r --if-present style:test", yarn: "yarn workspaces foreach -A run style:test", bun: null }[packageManager()];
+  const out = {};
+  for (const p of pkgs) {
+    const s = reportScript(p, reportFile(p.dir, target));
+    if (s) out[p.dir] = s;
+  }
+  if (Object.keys(out).length === 0) return {};
+  out[""] = {
+    npm: "npm run style:test --workspaces --if-present",
+    pnpm: "pnpm -r --if-present style:test",
+    yarn: "yarn workspaces foreach -A run style:test",
+    bun: "bun run --filter '*' style:test",
+  }[packageManager()];
+  return out;
+}
+
+// The root package.json's style:test, or null.
+function styleTestScript(found) {
+  return styleTestScripts(found)[""] ?? null;
 }
 
 // The nested list of tsReportHow: one item per package.
 function perPackage(pkgs, target) {
-  const single = target.endsWith(".xml");
-  const lines = pkgs.map(({ dir, script, runner, reports }) => {
-    const up = dir ? path.relative(dir, "").split(path.sep).join("/") : ".";
-    const file = single ? target : `${target}/${dir ? dir.replaceAll("/", "-") : "root"}.xml`;
-    const fromPkg = up === "." ? file : `${up}/${file}`;
+  const lines = pkgs.map((p) => {
+    const { dir, script, runner, reports } = p;
+    const fromPkg = reportFile(dir, target);
     const where = `\`${dir || "."}\``;
-    // In a workspace the root style:test runs each package's: one whose config
-    // writes the report runs its tests as they are.
-    const own = dir ? `; add a \`style:test\` script that runs its tests (\`${script}\`): the root \`style:test\` runs it` : "";
-    if (reports) return `${where}: writes its report already (\`${reports}\`); check that it goes ${single ? `to \`${fromPkg}\`` : `into \`${path.posix.dirname(fromPkg)}/\``}${own}`;
-    const reporter = `<rootDir>/${up === "." ? "" : `${up}/`}${DIR}/node_modules/${PKG_JSON.name}/tooling/reporters/jest-junit.cjs`;
+    const added = reportScript(p, fromPkg);
+    if (reports) return `${where}: writes its report already (\`${reports}\`); check that it goes ${target.endsWith(".xml") ? `to \`${fromPkg}\`` : `into \`${path.posix.dirname(fromPkg)}/\``}. Its \`style:test\` runs \`${script}\` as it is`;
+    if (added) return `${where} (${RUNNER_NAMES[runner]}): init added the \`style:test\` script, \`${added}\`, which runs the tests as \`test\` does and writes the report; \`test\` and the ${RUNNER_NAMES[runner]} configuration stay as they are`;
     return {
-      vitest: `${where} (Vitest): in its Vitest config, \`test.reporters: ["default", ["junit", { classnameTemplate: "{filepath}" }]]\` and \`test.outputFile: { junit: "${fromPkg}" }\`${own}`,
-      jest: `${where} (Jest): in its Jest config, \`reporters: ["default", ["${reporter}", { outputFile: "${fromPkg}" }]]\` (the template's reporter: Jest has no JUnit one built in)${own}`,
-      node: `${where} (node --test): ${dir ? "add a" : "init added the"} \`style:test\` script, \`${nodeTestScript(script, fromPkg)}\`, which runs the tests as \`test\` does and writes the report (node --test doesn't create its directory, and ${DIR}/.gates/ isn't committed); \`test\` stays as it is`,
+      bun: `${where} (bun test): Bun names test files relative to where it runs, so a package's run can't name them as the project does. Run the tests from the root instead (\`bun test\` finds every package's), and give the root's \`style:test\`: \`mkdir -p ${path.posix.dirname(reportFile("", target))} && bun test --reporter=junit --reporter-outfile=${reportFile("", target)}\``,
       script: `${where}: plain scripts (\`${script}\`) leave no report. Move its tests to node:test and run them with \`mkdir -p ${path.posix.dirname(fromPkg)} && node --test ${NODE_REPORTERS(fromPkg)} <test files>\``,
-      unknown: `${where}: its runner isn't recognized (\`${script}\`); make it write JUnit XML to \`${fromPkg}\``,
-    }[runner];
+    }[runner] ?? `${where}: its test script (\`${script}\`) doesn't run a runner init knows (node --test, Vitest, Jest, Mocha, bun test) itself; add a \`style:test\` script that runs its tests and writes JUnit XML to \`${fromPkg}\``;
   });
   return lines.map((l) => `\n     - ${l}`).join("");
 }
+
+const RUNNER_NAMES = { node: "node --test", vitest: "Vitest", jest: "Jest", mocha: "Mocha", bun: "bun test" };
 
 const NATIVE_CONFIGS = {
   go: ["stacks/go/.golangci.yml"],

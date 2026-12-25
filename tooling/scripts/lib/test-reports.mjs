@@ -67,21 +67,25 @@ export function junitTests(xml, root) {
 
 // The suite part of an id. node --test names every top-level classname "test"
 // and gives the file instead; pytest and Gradle give a dotted classname; the
-// template's Jest reporter and Vitest (classnameTemplate "{filepath}") give the
-// file's absolute path, cut back to the project like node --test's.
+// template's Jest, Vitest and Mocha reporters (and Vitest's own, with
+// classnameTemplate "{filepath}") give the file's absolute path, cut back to the project like node --test's.
 function junitSuite(a, suites, root) {
   const file = a.file ? projectPath(a.file, root) : null;
   const named = a.classname && a.classname !== "test" ? a.classname : null;
   const classname = named && path.isAbsolute(named) ? projectPath(named, root) : named;
-  if (file) return [file, ...suites.filter(Boolean)].join("::");
+  // Bun names its file-level <testsuite> after the file it already gives.
+  if (file) return [file, ...suites.filter((s) => s && projectPath(s, root) !== file)].join("::");
   return classname ?? suites.filter(Boolean).join("::");
 }
 
 // node --test runs compiled JS (dist-test/test/x.test.js): name the source it
-// came from, so a rebuild into another directory doesn't change the id.
+// came from, so a rebuild into another directory doesn't change the id. A
+// test written in JS (no .ts beside it) keeps its own name.
 function projectPath(file, root) {
-  const rel = root && path.isAbsolute(file) ? path.relative(root, file) : file;
-  return rel.split(path.sep).join("/").replace(/(^|\/)dist-test\//, "$1").replace(/\.js$/, ".ts");
+  const rel = (root && path.isAbsolute(file) ? path.relative(root, file) : file).split(path.sep).join("/").replace(/(^|\/)dist-test\//, "$1");
+  if (!rel.endsWith(".js")) return rel;
+  const ts = rel.replace(/\.js$/, ".ts");
+  return root && existsSync(path.join(root, rel)) && !existsSync(path.join(root, ts)) ? rel : ts;
 }
 
 function attrs(raw) {
