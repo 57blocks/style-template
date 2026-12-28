@@ -22,12 +22,22 @@
 //   --update            add the tests that ran to the lock (`style lock`).
 //                       Refused while a locked test is skipped or removed:
 //                       adding only tightens the check, so an agent may run it.
+//   --replace=<old id> --by=<new id>
+//                       with --update: a recorded test was renamed, moved or
+//                       merged into another. The old id leaves the lock and
+//                       the new one joins it, when the old one no longer runs
+//                       and the new one ran and wasn't recorded before (a
+//                       test this change adds). Several --replace may name one
+//                       --by. The count of recorded tests behind a behaviour
+//                       can only shrink through a test that takes its place,
+//                       so an agent may run it; the lock's diff shows review
+//                       which test stands in for which.
 //   --accept-removals   with --update: also take the removed tests out. That
 //                       loosens the check, so it is a person's call: the
 //                       protect hook refuses it to agents, and the lock's diff
 //                       is what review sees. A skipped test is never taken out.
 //
-// Usage: node tooling/scripts/check-tests.mjs [--ci | --update [--accept-removals]]
+// Usage: node tooling/scripts/check-tests.mjs [--ci | --update [--replace=<old> --by=<new> ...] [--accept-removals]]
 //          [--json] [--lock=<file>] [--report=<stack>=<path> ...] [--all-rules]
 //   (without --report, the reports come from project.json testReports)
 
@@ -44,6 +54,16 @@ const ci = args.includes("--ci");
 const update = args.includes("--update");
 const acceptRemovals = args.includes("--accept-removals");
 const json = args.includes("--json");
+// --replace=<old id> --by=<new id>, in pairs: [[old, new], ...].
+const replacements = [];
+for (const [i, a] of args.entries()) {
+  if (a.startsWith("--by=") && !(args[i - 1] ?? "").startsWith("--replace=")) usage(`--by must follow the --replace it answers: ${a}`);
+  if (!a.startsWith("--replace=")) continue;
+  const by = args[i + 1] ?? "";
+  if (!by.startsWith("--by=")) usage(`${a} needs the test that takes its place: --replace=<old id> --by=<new id>`);
+  replacements.push([a.slice("--replace=".length), by.slice("--by=".length)]);
+}
+if (replacements.length && !update) usage("--replace records a change to the lock: use it with --update (`style lock --replace=… --by=…`)");
 const lockArg = args.find((a) => a.startsWith("--lock="));
 const lockPath = lockArg ? path.resolve(lockArg.slice("--lock=".length)) : testsLockFile();
 const COMMENT = "Every test that runs, per stack (BE-026). `style lock` adds the tests a change brings; a person takes out a test removed on purpose with `style lock --accept-removals`, in a reviewed change.";
@@ -88,6 +108,7 @@ const lockRel = path.relative(process.cwd(), lockPath);
 const findings = [];
 const ran = {};
 const removed = {};
+const removedFinding = new Map(); // a removed test's id → its finding
 const missing = [];
 let skipped = 0;
 let notRun = 0;
@@ -108,7 +129,8 @@ for (const stack of stacks) {
         continue;
       }
       removed[stack].push(id);
-      findings.push({ ...where, message: `BE-026: ${stack} test ${id} is recorded in the tests lock but no longer runs. Restore it. Removing a test is a person's call: they run ${ACCEPT}, and review sees the lock change.` });
+      removedFinding.set(id, { ...where, message: `BE-026: ${stack} test ${id} is recorded in the tests lock but no longer runs. Restore it, or, if it was renamed, moved or merged into a new test, record that: ${LOCK} --replace=<old id> --by=<new id>. Removing a test with nothing in its place is a person's call: they run ${ACCEPT}, and review sees the lock change.` });
+      findings.push(removedFinding.get(id));
     } else if (status.get(id) === "skipped") {
       skipped++;
       findings.push({ ...where, message: `BE-026: ${stack} test ${id} is recorded in the tests lock and is now skipped. Make it run again; a skipped test still lets the suite pass.` });
@@ -130,33 +152,66 @@ if (update && missing.length) console.error(`check-tests: no test report for ${m
 if (update) process.exit(record());
 report(findings, { json });
 
-// --update: the lock gains the tests that ran and, with --accept-removals,
-// loses the removed ones. Nothing is written while a locked test is skipped,
-// or removed without --accept-removals.
+// --update: the lock gains the tests that ran, loses the ones a --replace
+// names and, with --accept-removals, the other removed ones. Nothing is
+// written while a locked test is skipped, a --replace doesn't hold, or a test
+// is removed without either.
 function record() {
+  const replaced = replace();
+  if (!replaced) return 1;
+  // A replaced test is accounted for: it is neither removed nor a finding.
+  for (const st of stacks) removed[st] = removed[st].filter((id) => !replaced.has(id));
+  for (const id of replaced.keys()) findings.splice(findings.indexOf(removedFinding.get(id)), 1);
   const gone = stacks.flatMap((st) => removed[st]);
   if (skipped || (gone.length && !acceptRemovals)) {
     if (gone.length && !acceptRemovals) {
       const bySuite = Map.groupBy(gone, suiteOf);
-      console.error(`check-tests: ${String(gone.length)} locked test(s) no longer run:\n${[...bySuite].map(([suite, ids]) => `  ${suite}${fileGone(ids[0]) ? " (file deleted)" : ""}: ${names(ids.map((id) => id.slice(suite.length + 2)))}`).join("\n")}\nThe lock is unchanged. Restore them, or, if removing them is intended, a person runs ${ACCEPT}.`);
+      console.error(`check-tests: ${String(gone.length)} locked test(s) no longer run:\n${[...bySuite].map(([suite, ids]) => `  ${suite}${fileGone(ids[0]) ? " (file deleted)" : ""}: ${names(ids.map((id) => id.slice(suite.length + 2)))}`).join("\n")}\nThe lock is unchanged. Restore them; for one that was renamed, moved or merged into a new test, ${LOCK} --replace=<old id> --by=<new id>; if removing them is intended, a person runs ${ACCEPT}.`);
     }
     report(findings, { json });
     return 1;
   }
   const next = { $comment: COMMENT };
   for (const st of stacks) {
-    const keep = (lock?.[st] ?? []).filter((id) => !removed[st].includes(id));
+    const keep = (lock?.[st] ?? []).filter((id) => !removed[st].includes(id) && !replaced.has(id));
     next[st] = [...new Set([...keep, ...(ran[st] ?? [])])].sort();
   }
   const added = stacks.reduce((n, st) => n + next[st].filter((id) => !(lock?.[st] ?? []).includes(id)).length, 0);
-  if (added === 0 && gone.length === 0 && lock) {
+  if (added === 0 && gone.length === 0 && replaced.size === 0 && lock) {
     console.error(`check-tests: ${lockRel} is up to date.`);
     return 0;
   }
   mkdirSync(path.dirname(lockPath), { recursive: true });
   writeFileSync(lockPath, `${JSON.stringify(next, null, 2)}\n`);
-  console.error(`check-tests: ${lockRel}: ${String(added)} test(s) added${gone.length ? `, ${String(gone.length)} removed:\n${gone.map((id) => `  - ${id}`).join("\n")}` : "."}`);
+  console.error(`check-tests: ${lockRel}: ${String(added)} test(s) added${replaced.size ? `, ${String(replaced.size)} replaced:\n${[...replaced].map(([old, by]) => `  - ${old}\n    → ${by}`).join("\n")}` : ""}${gone.length ? `${replaced.size ? "\n" : ", "}${String(gone.length)} removed:\n${gone.map((id) => `  - ${id}`).join("\n")}` : replaced.size ? "" : "."}`);
   return 0;
+}
+
+// The --replace pairs that hold, old id → new id; null (after saying why) when
+// one doesn't. The old test must be recorded and gone from a run that would
+// show it, and the new one must have run and be new to the lock: an existing
+// test can't be named as the stand-in for one that was simply deleted.
+function replace() {
+  const out = new Map();
+  const errors = [];
+  for (const [old, by] of replacements) {
+    const st = stacks.find((x) => (lock?.[x] ?? []).includes(old));
+    const status = st ? new Map((reports[st] ?? []).map((t) => [t.id, t.status])) : new Map();
+    if (!st) errors.push(`${old} isn't in the tests lock: copy the id from ${lockRel}.`);
+    else if (status.has(old)) errors.push(`${old} still runs: nothing replaces it.`);
+    else if (!removed[st].includes(old)) errors.push(`${old}: its suite didn't run here, so the report can't show it is gone. Run that suite's tests too, then ${LOCK} again.`);
+    else if (status.get(by) !== "run") errors.push(`${by} ${status.has(by) ? "is skipped" : `isn't in the ${st} test report`}: run the test that takes the place of ${old} first.`);
+    else if (lock[st].includes(by)) errors.push(`${by} is recorded already, so it isn't a test this change adds: it can't stand in for ${old}. Removing a test with nothing new in its place is a person's call (${ACCEPT}).`);
+    else out.set(old, by);
+  }
+  if (errors.length === 0) return out;
+  console.error(`check-tests: --replace refused; the lock is unchanged.\n${errors.map((e) => `  - ${e}`).join("\n")}`);
+  return null;
+}
+
+function usage(message) {
+  console.error(`check-tests: ${message}`);
+  process.exit(2);
 }
 
 // The names of a suite's removed tests, a few of them when there are many.

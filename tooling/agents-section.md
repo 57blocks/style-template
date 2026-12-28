@@ -8,9 +8,11 @@
   (__DIR__/levels.json); don't add new ones.
 - Never edit or delete a migration recorded in __DIR__/locks/: add a new one
   (BE-007). A migration not recorded there yet may still change.
-- A change records what it adds, in the same commit: run its new tests, then
-  `__STYLE__ lock` (new migrations and tests). CI fails on anything not
-  recorded. Never use `--accept-removals`: a test that must go is the
+- A change that adds a test or a migration records it in the same commit: run
+  its tests, then `__STYLE__ lock`. CI fails on anything not recorded. To
+  rename, move or merge a recorded test, don't add a copy beside it:
+  `__STYLE__ lock --replace=<old id> --by=<new id>`. Never use
+  `--accept-removals`: a test that goes with nothing in its place is the
   person's call.
 - Never add a lint-suppression comment (nolint, eslint-disable, noqa,
   @SuppressWarnings) to silence a finding.

@@ -320,7 +320,7 @@ node tooling/scripts/gate.mjs check --reset
 |---|---|
 | `.style/node_modules/.bin/style check` | 全部检查：ast-grep 规则、对未锁定迁移运行 squawk、迁移锁、spec lint、定时任务检查 |
 | `style gate check` | 同上，通过 gate 运行，供 agent 使用 |
-| `style lock` | 记录改动新增的东西：新迁移（`--migrations` 开始锁定迁移）和跑过的测试；`--accept-removals` 去掉不再运行的测试（人的决定）；`--ci` 只检查 |
+| `style lock` | 记录改动新增的东西：新迁移（`--migrations` 开始锁定迁移）和跑过的测试；`--replace=<旧 id> --by=<新 id>` 记录改名、移动或合并成新测试的测试；`--accept-removals` 去掉不再运行的测试（人的决定）；`--ci` 只检查 |
 | `style upgrade [version]` | 升级到最新（或指定）的版本（见下文） |
 | `style rules [<id> ...]` | 一条规则及其原因；不带编号时显示 RULES.md 和 REVIEW.md 在哪里 |
 
@@ -426,7 +426,7 @@ jobs:
       - run: npm run style:lock -- --ci
 ```
 
-锁在开发者自己的机器上、在需要它的那个改动里用一个命令生成：跑完改动涉及的测试后，`style lock` 记录新迁移和新测试。它只追加，所以 agent 也可以运行；本次跑过的测试套件里如果少了已锁定的测试，或有测试被跳过，它会拒绝写入。有意删除的测试，要在它所在的套件跑过之后（或者文件已经删掉），通过 `style lock --accept-removals` 从锁里去掉：这会放松检查，所以是人的决定，protect hook 不允许 agent 运行它。本地运行只检查这次跑过的测试套件，所以跑受影响的测试就够了。两个分支都新增了测试时，`tests.lock` 可能冲突：两边的行都保留即可。
+锁在开发者自己的机器上、在需要它的那个改动里用一个命令生成：跑完改动涉及的测试后，`style lock` 记录新迁移和新测试。它只追加，所以 agent 也可以运行；本次跑过的测试套件里如果少了已锁定的测试，或有测试被跳过，它会拒绝写入。改名、移动或合并成新测试的，用 `style lock --replace=<旧 id> --by=<新 id>` 记录（多个 `--replace` 可以指向同一个 `--by`）：旧 id 必须已经不再运行，新测试必须跑过并且之前不在锁里，所以已有的测试不能用来顶替被删掉的测试。agent 也运行这个命令，而不是留着旧测试、在旁边再加一个副本；锁文件的 diff 让审查的人看到谁顶替了谁。有意删除、没有新测试顶替的测试，要在它所在的套件跑过之后（或者文件已经删掉），通过 `style lock --accept-removals` 从锁里去掉：这会放松检查，所以是人的决定，protect hook 不允许 agent 运行它。本地运行只检查这次跑过的测试套件，所以跑受影响的测试就够了。两个分支都新增了测试时，`tests.lock` 可能冲突：两边的行都保留即可。
 
 init 会加一个 `style:test` 脚本，运行每个包的测试并输出报告，每个包一个文件，放在 `.style/.gates/reports/ts/` 里（下表的 `<report>`，路径相对于包所在的目录）。项目自己的 `test` 脚本和测试框架的配置都不改：reporter 通过命令行参数传入；测试框架自带的 reporter 写不出文件名时，用模板自己的。workspace 里每个包各有一个，根目录的 `style:test` 依次运行它们。
 

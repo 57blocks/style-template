@@ -303,3 +303,53 @@ test("--update with no lock and no test run writes nothing", () => {
   assert.equal(check(dir, "", "--update").code, 0);
   assert.throws(() => readFileSync(path.join(dir, "tests.lock")));
 });
+
+const id = (pkg, name) => `example.com/${pkg}::${name}`;
+const replaceArgs = (...pairs) => pairs.flatMap(([old, by]) => [`--replace=${old}`, `--by=${by}`]);
+
+test("--replace: a renamed test leaves the lock and the new one joins it", () => {
+  const dir = sandbox();
+  check(dir, goReport(inPkg("p", "pass", "TestA"), inPkg("p", "pass", "TestB")), "--update");
+  const renamed = check(dir, goReport(inPkg("p", "pass", "TestB"), inPkg("p", "pass", "TestListPages")), "--update", ...replaceArgs([id("p", "TestA"), id("p", "TestListPages")]));
+  assert.equal(renamed.code, 0);
+  assert.match(renamed.stderr, /1 test\(s\) added, 1 replaced:\n {2}- example\.com\/p::TestA\n {4}→ example\.com\/p::TestListPages/);
+  assert.deepEqual(lock(dir).go, [id("p", "TestB"), id("p", "TestListPages")]);
+});
+
+test("--replace: several tests merged into one, and a move to another package", () => {
+  const dir = sandbox();
+  check(dir, goReport(inPkg("p", "pass", "TestA"), inPkg("p", "pass", "TestB"), inPkg("p", "pass", "TestKeep")), "--update");
+  const now = goReport(inPkg("p", "pass", "TestKeep"), inPkg("q", "pass", "TestBoth"));
+  const merged = check(dir, now, "--update", ...replaceArgs([id("p", "TestA"), id("q", "TestBoth")], [id("p", "TestB"), id("q", "TestBoth")]));
+  assert.equal(merged.code, 0);
+  assert.deepEqual(lock(dir).go, [id("p", "TestKeep"), id("q", "TestBoth")]);
+});
+
+test("--replace is refused, and the lock unchanged, when the stand-in isn't a new test that ran", () => {
+  const dir = sandbox();
+  check(dir, goReport(inPkg("p", "pass", "TestA"), inPkg("p", "pass", "TestB"), inPkg("p", "pass", "TestC")), "--update");
+  const before = readFileSync(path.join(dir, "tests.lock"), "utf8");
+  const refused = (report, pairs, why) => {
+    const r = check(dir, report, "--update", ...replaceArgs(...pairs));
+    assert.equal(r.code, 1, why.source);
+    assert.match(r.stderr, why);
+    assert.equal(readFileSync(path.join(dir, "tests.lock"), "utf8"), before);
+  };
+  const gone = goReport(inPkg("p", "pass", "TestB"), inPkg("p", "pass", "TestC"), inPkg("p", "skip", "TestLater"));
+  // An existing test can't stand in for a deleted one.
+  refused(gone, [[id("p", "TestA"), id("p", "TestB")]], /TestB is recorded already.*can't stand in/s);
+  refused(gone, [[id("p", "TestA"), id("p", "TestNowhere")]], /TestNowhere isn't in the go test report/);
+  refused(gone, [[id("p", "TestA"), id("p", "TestLater")]], /TestLater is skipped/);
+  refused(gone, [[id("p", "TestC"), id("p", "TestLater")]], /TestC still runs/);
+  refused(gone, [[id("p", "TestUnknown"), id("p", "TestB")]], /TestUnknown isn't in the tests lock/);
+  // One removed test has a stand-in, another has none: still a removal.
+  const two = goReport(inPkg("p", "pass", "TestC"), inPkg("p", "pass", "TestNew"));
+  refused(two, [[id("p", "TestA"), id("p", "TestNew")]], /1 locked test\(s\) no longer run:\n {2}example\.com\/p: TestB/);
+});
+
+test("--replace needs its --by, and --update", () => {
+  const dir = sandbox();
+  check(dir, goReport(inPkg("p", "pass", "TestA")), "--update");
+  assert.equal(check(dir, goReport(inPkg("p", "pass", "TestB")), "--update", `--replace=${id("p", "TestA")}`).code, 2);
+  assert.equal(check(dir, goReport(inPkg("p", "pass", "TestB")), ...replaceArgs([id("p", "TestA"), id("p", "TestB")])).code, 2);
+});

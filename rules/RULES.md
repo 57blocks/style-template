@@ -97,8 +97,12 @@ reviewer then sees.
   removed on purpose leaves the lock through `style lock --accept-removals`: a
   person's call, which the protect hook refuses to agents. CI's full run
   checks with `style lock --ci`: every locked test ran, and every test that
-  ran is locked. A renamed test shows up as removed plus new: update the lock
-  in the same change. In a project init set
+  ran is locked. A test that was renamed, moved or merged into a new
+  one is recorded with `style lock --replace=<old id> --by=<new id>`: the old
+  id leaves the lock when it no longer runs and the new test ran and wasn't
+  recorded before. A recorded test only goes when a new one takes its place,
+  so an agent may run it, and the lock's diff shows review which test stands
+  in for which; an existing test can't stand in for a deleted one. In a project init set
   up around its own test commands, `.style/ADOPTION.md` (step 7) gives the flag
   each stack's test run needs to write its report.
 

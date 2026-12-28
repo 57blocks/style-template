@@ -10,6 +10,9 @@
 //                                the directories already locked (BE-007), and
 //                                the tests that ran (BE-026); commit the locks
 //     --migrations               also start locking directories with no lock yet
+//     --replace=<old id> --by=<new id>
+//                                a recorded test was renamed, moved or merged:
+//                                the new test, which ran, takes its place
 //     --accept-removals          also take out tests that no longer run: a
 //                                person's call, refused to agents by the hook
 //     --ci                       write nothing; fail if a migration or a test
@@ -91,9 +94,11 @@ function checkGrouped() {
 
 // style lock: both locks, one command. --ci checks them instead.
 function lock(args) {
-  const pass = args.filter((a) => !["--migrations", "--accept-removals", "--ci"].includes(a));
+  // --replace/--by are about tests only.
+  const forTests = args.filter((a) => a.startsWith("--replace=") || a.startsWith("--by="));
+  const pass = args.filter((a) => !["--migrations", "--accept-removals", "--ci"].includes(a) && !forTests.includes(a));
   if (args.includes("--ci")) return Math.max(run("check-migrations", ["--ci", ...pass]), run("check-tests", ["--ci", ...pass]));
   const migrations = run("check-migrations", ["--update", ...(args.includes("--migrations") ? ["--start"] : []), ...pass]);
-  const tests = run("check-tests", ["--update", ...(args.includes("--accept-removals") ? ["--accept-removals"] : []), ...pass]);
+  const tests = run("check-tests", ["--update", ...forTests, ...(args.includes("--accept-removals") ? ["--accept-removals"] : []), ...pass]);
   return Math.max(migrations, tests);
 }

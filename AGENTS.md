@@ -15,8 +15,11 @@
   ID=BE-016` prints one rule and why; read that, not all of `rules/RULES.md`.
 - `make test-db` ends with BE-026: every test in `rules/tests.lock` must still
   run, not skipped. Record tests and migrations you add with `make lock` and
-  commit the locks with them. Never delete, skip or rename a test to get past
-  it; a test that must go is the person's call (`--accept-removals`).
+  commit the locks with them. Never delete or skip a test to get past it. To
+  rename, move or merge a recorded test, don't add a copy beside it: `node
+  tooling/scripts/check-tests.mjs --update --replace=<old id> --by=<new id>`.
+  A test that goes with nothing in its place is the person's call
+  (`--accept-removals`).
 - Before opening or updating a pull request, once the gates pass: `make review`
   prints a brief for the review rules (REV-xxx, `rules/REVIEW.md`). Hand it to a
   reviewer with a fresh context (the `style-review` skill does this), fix what it

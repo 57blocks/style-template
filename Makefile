@@ -121,8 +121,10 @@ enforcement:
 	node tooling/scripts/enforcement.mjs
 
 # Record what a change adds, and commit the locks with it: its migrations
-# (BE-007) and, after running them, its tests (BE-026). Adds only: a test that
-# no longer runs is a person's call (`style lock --accept-removals`).
+# (BE-007) and, after running them, its tests (BE-026). Adds only: a test
+# renamed, moved or merged is recorded with check-tests.mjs --update
+# --replace=<old id> --by=<new id>, and one that goes with nothing in its
+# place is a person's call (`style lock --accept-removals`).
 lock:
 	node tooling/scripts/check-migrations.mjs --update
 	node tooling/scripts/check-tests.mjs --update

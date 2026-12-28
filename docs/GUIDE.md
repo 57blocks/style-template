@@ -498,7 +498,7 @@ The project then runs the installed template:
 |---|---|
 | `.style/node_modules/.bin/style check` | Every check: ast-grep rules, squawk on unlocked migrations, the migration lock, the spec lint, the jobs check |
 | `style gate check` | The same through the gate, for agents |
-| `style lock` | Record what a change adds: new migrations (`--migrations` starts locking them) and the tests that ran; `--accept-removals` takes out tests that no longer run (a person's call); `--ci` checks instead |
+| `style lock` | Record what a change adds: new migrations (`--migrations` starts locking them) and the tests that ran; `--replace=<old id> --by=<new id>` records a test renamed, moved or merged into a new one; `--accept-removals` takes out tests that no longer run (a person's call); `--ci` checks instead |
 | `style upgrade [version]` | Move to the newest (or given) release (below) |
 | `style rules [<id> ...]` | One rule and why; no id: where RULES.md and REVIEW.md are |
 
@@ -699,8 +699,14 @@ jobs:
 The locks are written on the developer's machine, in the change that needs
 them, by one command: after running the tests it touches, `style lock` records
 its new migrations and tests. It only adds, so an agent runs it too, and it
-refuses while a locked test of a suite that ran is missing or skipped. A test
-removed on purpose leaves the lock through `style lock --accept-removals`
+refuses while a locked test of a suite that ran is missing or skipped. A
+test that was renamed, moved or merged into a new one is recorded with
+`style lock --replace=<old id> --by=<new id>` (several `--replace` may name
+one `--by`): the old id must no longer run, and the new test must have run
+and be new to the lock, so an existing test can't stand in for a deleted one.
+An agent runs that too, instead of leaving the old test and adding a copy
+beside it; the lock's diff shows review which test stands in for which. A test
+removed on purpose, with nothing in its place, leaves the lock through `style lock --accept-removals`
 after its suite ran (or its file is gone): that loosens the check, so it is a
 person's call, and the protect hook refuses it to agents. A local run checks
 only the suites it ran, so running the affected tests is enough. Two branches that both add tests may conflict in

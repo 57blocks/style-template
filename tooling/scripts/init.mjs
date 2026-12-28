@@ -446,8 +446,10 @@ gate-test-db:
 \t$(STYLE) gate test-db
 
 # Record what a change adds, and commit the locks with it: its migrations
-# (BE-007) and, after running them, its tests (BE-026). Adds only: a test that
-# no longer runs is a person's call (\`$(STYLE) lock --accept-removals\`).
+# (BE-007) and, after running them, its tests (BE-026). Adds only: a test
+# renamed, moved or merged is recorded with \`$(STYLE) lock --replace=<old id>
+# --by=<new id>\`, and one that goes with nothing in its place is a person's
+# call (\`$(STYLE) lock --accept-removals\`).
 lock:
 \t$(STYLE) lock
 `;
