@@ -345,8 +345,12 @@ with a query builder, such as Kysely in TypeScript:
 
 ## 9. Working with AI agents
 
-**The brief.** `AGENTS.md` is written for agents. Claude Code, Codex and other
-agents that read `AGENTS.md` pick it up automatically. Keep it short: it points
+**The brief.** `AGENTS.md` is written for agents. Codex and other agents that
+read `AGENTS.md` pick it up automatically, and so does Claude Code while the
+project has no `CLAUDE.md`. A project with a `CLAUDE.md` (or `.claude/CLAUDE.md`)
+is read from that file alone, and Gemini CLI reads `GEMINI.md`: each needs a
+line importing the brief, `@AGENTS.md` (a Markdown link is not an import).
+Init adds that line to the ones a project has. Keep the brief short: it points
 to the rules instead of repeating them.
 
 **Gates instead of raw commands.** Agents run checks through the gate:
@@ -469,7 +473,9 @@ against the project's directory. Everything it writes goes in one directory,
 
 Outside `.style/` it only appends the rules section to AGENTS.md (between
 markers) and adds the protect hook to `.claude/settings.json`, the places
-agents read. It never writes into the project's own directories, never
+agents read. A `CLAUDE.md`, `.claude/CLAUDE.md` or `GEMINI.md` the project
+already has gets one line importing AGENTS.md (between markers, unless it
+imports it already); init creates none of them. It never writes into the project's own directories, never
 overwrites a file, refuses a project it set up before, and `--dry-run` lists
 what it would write.
 
@@ -599,7 +605,9 @@ project's decisions:
 - It finds API specs that appeared since and adds them to `apis` with no
   tests (`"tests": {}`): the spec alone is checked until you set the
   directories of its contract tests. UPGRADE.md lists them.
-- It replaces the AGENTS.md rules section in place and updates the hook.
+- It replaces the AGENTS.md rules section in place and updates the hook. A
+  `CLAUDE.md` or `GEMINI.md` that appeared since, or was never given the
+  import, gets it.
 - It re-measures. A warn level an older init wrote is removed once its rule
   has no findings, so the rule is back at error. A rule failing at error is
   listed with the command that would defer it, never turned down by the

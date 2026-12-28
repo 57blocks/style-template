@@ -18,7 +18,8 @@
 // The template's code is never copied: it is installed in .style/node_modules
 // (gitignored), and `.style/node_modules/.bin/style check` runs it. Outside
 // .style/, init only appends the rules section to AGENTS.md and adds the
-// protect hook to .claude/settings.json: the places agents read.
+// protect hook to .claude/settings.json: the places agents read. A CLAUDE.md
+// or GEMINI.md the project has gets a line importing AGENTS.md.
 //
 // A new project (an empty directory, or one holding only .git, README,
 // LICENSE, .gitignore) also gets one stack's example code, the example
@@ -200,6 +201,29 @@ function planAgents() {
     const end = endMark >= 0 ? endMark + END.length + 1 : oldTail >= 0 ? oldTail + OLD_TAIL[lang].length : -1;
     if (end < 0) notes.push(`${file}: couldn't find the end of the rules section; replace it by hand.`);
     else if (cur.slice(start, end) !== AGENTS_SECTION[lang]) plan(file, cur.slice(0, start) + AGENTS_SECTION[lang] + cur.slice(end), true);
+  }
+  planAgentImports();
+}
+
+// An agent's own instructions file (CLAUDE.md, GEMINI.md) that the project
+// already has stands in front of AGENTS.md: it gets one line importing
+// AGENTS.md, between markers, unless it imports it already. A Markdown link to
+// AGENTS.md is not an import. Init creates none of these files: the rules stay
+// in one place.
+const IMPORT_MARK = "<!-- style-template:agents -->";
+const IMPORT_END = "<!-- /style-template:agents -->";
+const AGENT_FILES = ["CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md"];
+function planAgentImports() {
+  for (const file of AGENT_FILES) {
+    const p = inTarget(file);
+    if (!existsSync(p)) continue;
+    const cur = readFileSync(p, "utf8");
+    // The import path is relative to the file that holds it.
+    const ref = path.posix.relative(path.posix.dirname(file), "AGENTS.md");
+    const imported = new RegExp(`(^|\\s)@(\\./)?${ref.replace(/[.\/]/g, "\\$&")}(\\s|$)`, "m");
+    if (imported.test(cur)) continue;
+    const head = cur.trim() ? `${cur.trimEnd()}\n\n` : "";
+    plan(file, `${head}${IMPORT_MARK}\n@${ref}\n${IMPORT_END}\n`, true);
   }
 }
 

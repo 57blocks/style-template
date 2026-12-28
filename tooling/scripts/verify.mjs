@@ -515,6 +515,11 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   mk("svc/migrations/0001_init.sql", "SELECT 1;\n");
   mk("openapi.json");
   mk("AGENTS.md", "# Ours\n\nKeep this.\n");
+  // The agents' own files: one that only links AGENTS.md gets the import, one
+  // that imports it already is left alone.
+  mk("CLAUDE.md", "See [`AGENTS.md`](AGENTS.md).\n");
+  mk(".claude/CLAUDE.md", "# Team notes\n");
+  mk("GEMINI.md", "# Ours\n\n@./AGENTS.md\n");
   // Installed with `npm install -D <git spec>`: init pins .style/ to the same spec.
   const tplName = readJson(path.join(ROOT, "package.json")).name;
   const gitSpec = "github:example/style-template#v1.2.3";
@@ -527,7 +532,7 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     const want = { stacks: ["ts"], sources: { ts: "svc/src" }, migrations: "svc/migrations", apis: [{ spec: "openapi.json", tests: {} }] };
     const got = { stacks: p2.stacks, sources: p2.sources, migrations: p2.migrations, apis: p2.apis };
     if (JSON.stringify(got) !== JSON.stringify(want)) problems.push(`init (existing): detected ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
-    if (top(old) !== [...before.split(","), ".claude", ".style"].sort().join(",")) problems.push(`init (existing): the top level is now ${top(old)}`);
+    if (top(old) !== [...new Set([...before.split(","), ".claude", ".style"])].sort().join(",")) problems.push(`init (existing): the top level is now ${top(old)}`);
     if (readdirSync(path.join(old, "svc/migrations")).join() !== "0001_init.sql") problems.push("init (existing): wrote into the migrations directory");
     if (existsSync(path.join(old, ".style/locks"))) problems.push("init (existing): locked the migrations without --lock");
     if (!r2.stdout.includes("not locked: run lock --migrations before the first release")) problems.push("init (existing): doesn't say the migrations are not locked");
@@ -560,6 +565,10 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     if (prot.includes(".style/**") || !prot.includes(".style/*.json") || !prot.includes(".style/locks/**")) problems.push(`init (existing): protected.json paths are ${JSON.stringify(prot)}`);
     const agents = readFileSync(path.join(old, "AGENTS.md"), "utf8");
     if (!agents.startsWith("# Ours\n\nKeep this.") || !agents.includes("style-template:rules")) problems.push("init (existing): AGENTS.md was not kept with the rules section appended");
+    const own = (f) => readFileSync(path.join(old, f), "utf8");
+    if (own("CLAUDE.md") !== "See [`AGENTS.md`](AGENTS.md).\n\n<!-- style-template:agents -->\n@AGENTS.md\n<!-- /style-template:agents -->\n") problems.push(`init (existing): CLAUDE.md is ${JSON.stringify(own("CLAUDE.md"))}, want its text kept and AGENTS.md imported`);
+    if (!own(".claude/CLAUDE.md").endsWith("\n@../AGENTS.md\n<!-- /style-template:agents -->\n")) problems.push("init (existing): .claude/CLAUDE.md doesn't import ../AGENTS.md");
+    if (own("GEMINI.md") !== "# Ours\n\n@./AGENTS.md\n") problems.push("init (existing): changed a GEMINI.md that imports AGENTS.md already");
   }
   if (init(old, []).status !== 2) problems.push("init: a second run on an initialized project isn't refused");
 
@@ -651,6 +660,7 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   if (!existsSync(path.join(locked, ".style/locks/svc/migrations/audit.lock"))) problems.push("init --upgrade: didn't lock a new migrations directory in a project that locks");
   if (JSON.stringify(readJson(path.join(old, ".style/levels.json"))?.["BE-016"]) !== JSON.stringify(mine["BE-016"])) problems.push("init --upgrade: changed a level a person wrote");
   if ((readFileSync(path.join(old, "AGENTS.md"), "utf8").match(/style-template:rules -->/g) ?? []).length !== 2) problems.push("init --upgrade: the AGENTS.md section isn't there exactly once");
+  if ((readFileSync(path.join(old, "CLAUDE.md"), "utf8").match(/@AGENTS\.md/g) ?? []).length !== 1) problems.push("init --upgrade: CLAUDE.md doesn't import AGENTS.md exactly once");
 
   // An older init's layout moves into .style/.
   const legacy = mkdtempSync(path.join(tmpdir(), "init-legacy-"));

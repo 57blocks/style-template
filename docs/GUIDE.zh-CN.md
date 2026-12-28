@@ -240,7 +240,7 @@ BE-020: listRegions with parent=eu as a caller covering [eu-west] returned 200 [
 
 ## 9. 配合 AI agent 使用
 
-**简要说明。** `AGENTS.md` 是写给 agent 的。Claude Code、Codex 等会读取 `AGENTS.md` 的 agent 会自动加载它。保持简短：它只指向规则，不重复规则内容。
+**简要说明。** `AGENTS.md` 是写给 agent 的。Codex 等会读取 `AGENTS.md` 的 agent 会自动加载它；项目里没有 `CLAUDE.md` 时，Claude Code 也会。有 `CLAUDE.md`（或 `.claude/CLAUDE.md`）的项目，Claude Code 只读那个文件；Gemini CLI 读的是 `GEMINI.md`。这两种文件都需要一行 `@AGENTS.md` 来导入简要说明（Markdown 链接不算导入）。项目里已有的这类文件，init 会加上这一行。简要说明要保持简短：它只指向规则，不重复规则内容。
 
 **用 gate 代替直接跑命令。** agent 通过 gate 运行检查：
 
@@ -312,7 +312,7 @@ node tooling/scripts/gate.mjs check --reset
   node_modules/      安装好的模板（被 gitignore 忽略）
 ```
 
-在 `.style/` 之外，它只在 AGENTS.md 里追加规则一节（放在标记之间），并把保护 hook 加进 `.claude/settings.json`，这两处都是 agent 会读取的位置。它从不往项目自己的目录里写文件，从不覆盖已有文件，已经接入过的项目会拒绝再次运行；`--dry-run` 只列出会写哪些文件。
+在 `.style/` 之外，它只在 AGENTS.md 里追加规则一节（放在标记之间），并把保护 hook 加进 `.claude/settings.json`，这两处都是 agent 会读取的位置。项目里已有的 `CLAUDE.md`、`.claude/CLAUDE.md` 或 `GEMINI.md`，会得到一行导入 AGENTS.md 的内容（放在标记之间；已经导入过的不动）；这些文件 init 一个都不会新建。它从不往项目自己的目录里写文件，从不覆盖已有文件，已经接入过的项目会拒绝再次运行；`--dry-run` 只列出会写哪些文件。
 
 `--source` 指定 `.style/package.json` 从哪里获取模板：带 tag 的 git URL（`github:<org>/style-template#v0.2.8`）、registry 上的版本，或者一个 tarball。不传时，init 沿用它自己被运行时的地址：`npx github:<org>/style-template#v0.2.8 init` 会让 `.style/` 固定到同一个地址，项目自己的依赖里不会多出任何东西。（如果先把模板装进了项目，init 会固定到 package.json 里的那个地址，报告会提示删掉这个根依赖：`style` 只从 `.style/node_modules` 运行，会拒绝任何其他副本。）两者都没有时，默认值是当前这个检出目录（`file:`），只在这台机器上有效。init 会自己装好模板；提交 `.style/` 时要带上其中的 `package-lock.json`，CI 里以及新 clone 之后运行 `npm --prefix .style ci`（升级版本时用 `install`，它会更新 lock）。有 `package.json` 的项目还会得到 `style`、`style:check`、`style:lock` 和 `style:install`，TypeScript 测试还会有 `style:test`：运行测试并输出报告（项目自己的 `test` 不变）。这些 script 归模板所有，init 和 upgrade 会覆盖同名的，所以可以简写成 `npm run style:check`。之后项目运行安装好的模板：
 
@@ -364,7 +364,7 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 
 - 找出之后新增的迁移目录，加进 `project.json`。如果项目已经在锁定迁移（`.style/locks/` 里有锁文件），也会锁定它们；已有的锁文件不动。
 - 找出之后新增的 API spec，加进 `apis`，`tests` 为空（`"tests": {}`）：在你填上它的契约测试目录之前，只检查 spec 本身。UPGRADE.md 会列出它们。
-- 原地替换 AGENTS.md 里的规则一节，并更新 hook。
+- 原地替换 AGENTS.md 里的规则一节，并更新 hook。之后新增的、或者一直没有导入的 `CLAUDE.md` 和 `GEMINI.md`，会补上导入。
 - 重新测量。旧版 init 生成的 warn 级别，一旦对应规则没有问题了就会删掉，规则恢复为 error。处于 error 且有问题的规则会被列出来，并附上调低它们的命令，升级本身从不调低规则。由人设置的级别永远不会被修改。
 - 按项目现状重写 `.style/ADOPTION.md`：源码目录、迁移、spec、测试报告，以及每条规则的问题数和它的级别。
 - 旧版 init 接入的项目保护的是整个 `.style/`：它的 `protected.json` 会改为保护 `.style/*.json`、`.style/.gitignore` 和 `.style/locks/**`。
