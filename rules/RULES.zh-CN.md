@@ -341,7 +341,7 @@ style level --baseline                           # from today's findings: each f
 | `INFRA` | Docker、数据库或网络出错（`infraPatterns`） | 3 | 修复环境；不改代码；不计入尝试次数 |
 | `STOP` | 连续 `maxAttempts` 次失败、连续 `sameErrorLimit` 次相同失败（上一次修改没有任何效果），或 `maxInfraRetries` 次环境失败 | 4 | 停下来，把 `.gates/escalation.md` 交给人处理 |
 
-失败的签名由它的规则编号及其指向的位置组成，不含耗时和计数，所以同一个问题在每次运行中看起来都一样。停止的 gate 会一直保持停止，直到有人运行 `node tooling/scripts/gate.mjs <gate> --reset`。每次运行都会追加到 `.gates/log.jsonl`。`tooling/scripts/gate.test.mjs` 测试以上全部行为（`make test-gate`）。
+失败的签名由它的规则编号及其指向的位置组成，不含耗时和计数，所以同一个问题在每次运行中看起来都一样。只有上次运行之后有过改动（提交、已跟踪文件的内容、未跟踪的文件），失败才算一次尝试：工作区没变时得到的相同问题只报告、不计数，所以 agent 为了重新看输出再跑一遍 gate，不会让它停下。没有 git 时，每次失败都计数。停止的 gate 会一直保持停止，直到有人运行 `node tooling/scripts/gate.mjs <gate> --reset`。每次运行都会追加到 `.gates/log.jsonl`。`tooling/scripts/gate.test.mjs` 测试以上全部行为（`make test-gate`）。
 
 **降低标准**会被拒绝。[`protected.json`](protected.json) 列出定义"通过"的文件：这些规则、lint 配置、ast-grep 规则、反面用例、契约测试 helper、脚本以及迁移锁。
 

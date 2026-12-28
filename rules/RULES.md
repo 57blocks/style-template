@@ -793,6 +793,11 @@ larger than the last, or lowers the bar until the gate passes. Both are bounded.
 
 A failure's signature is its rule ids and the places they point at, with
 timings and counts left out, so the same problem looks the same on every run.
+A failing run is an attempt only when something was edited since the last one
+(the commit, a tracked file's content, an untracked file): the same findings
+from an unchanged working tree are reported and not counted, so an agent that
+runs the gate again to read its output doesn't stop it. Without git, every
+failing run counts.
 A stopped gate stays stopped until a person runs `node tooling/scripts/gate.mjs <gate> --reset`.
 Every run is appended to `.gates/log.jsonl`. `tooling/scripts/gate.test.mjs` tests all of this (`make test-gate`).
 

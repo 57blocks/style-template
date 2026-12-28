@@ -13,6 +13,11 @@
 //            unchanged, or infra kept failing. Stop working on this
 //            gate and hand .gates/escalation.md to a person.          exit 4
 //
+// A failing run is an attempt only when something was edited since the last
+// one: the same findings from an unchanged working tree (the gate run again to
+// read its output, say) are reported as a failure and not counted. Without git
+// there is no way to tell, and every failing run counts.
+//
 // Limits are in rules/gate-policy.json. State is kept in .gates/ (gitignored),
 // one entry per run in .gates/log.jsonl.
 //
@@ -20,7 +25,8 @@
 //        GATE_COMMAND overrides the gate's command (used by the tests).
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { PROJECT } from "./lib/context.mjs";
@@ -44,7 +50,7 @@ if (!gate || !command) {
 
 mkdirSync(STATE_DIR, { recursive: true });
 const allState = existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : {};
-const state = allState[gate] ?? { failures: 0, sameCount: 0, infraFailures: 0, lastSignature: null, history: [] };
+const state = allState[gate] ?? { failures: 0, sameCount: 0, infraFailures: 0, lastSignature: null, lastTree: null, history: [] };
 const save = () => writeFileSync(STATE_FILE, `${JSON.stringify({ ...allState, [gate]: state }, null, 2)}\n`);
 
 if (args.includes("--reset")) {
@@ -69,7 +75,7 @@ const signature = findings.length ? findings.join("\n") : `exit ${String(r.statu
 
 if (r.status === 0) {
   log("pass");
-  Object.assign(state, { failures: 0, sameCount: 0, infraFailures: 0, lastSignature: null, history: [] });
+  Object.assign(state, { failures: 0, sameCount: 0, infraFailures: 0, lastSignature: null, lastTree: null, history: [] });
   save();
   report({ status: "pass", findings: [] });
 }
@@ -85,6 +91,14 @@ if (isInfra(output)) {
 }
 
 state.infraFailures = 0;
+// The same findings and nothing edited since: the last run again, not a new attempt.
+const tree = worktree();
+if (tree && tree === state.lastTree && signature === state.lastSignature) {
+  log("fail");
+  save();
+  report({ status: "fail", findings, reason: "nothing was edited since the last run, so this one isn't counted" });
+}
+state.lastTree = tree;
 state.failures += 1;
 state.sameCount = signature === state.lastSignature ? state.sameCount + 1 : 1;
 state.lastSignature = signature;
@@ -125,6 +139,22 @@ function normalize(line) {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 160);
+}
+
+// What the working tree holds, as one hash: the commit, every change to a
+// tracked file, and each untracked file's size and time. null when git can't
+// say (no repository, no commit yet). The gate's own state is gitignored.
+function worktree() {
+  const git = (...a) => spawnSync("git", a, { cwd: ROOT, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const head = git("rev-parse", "HEAD");
+  const diff = git("diff", "HEAD", "--binary");
+  const others = git("ls-files", "--others", "--exclude-standard", "-z");
+  if (head.status !== 0 || diff.status !== 0 || others.status !== 0) return null;
+  const untracked = others.stdout.split("\0").filter(Boolean).map((f) => {
+    const st = statSync(path.resolve(ROOT, f), { throwIfNoEntry: false });
+    return `${f} ${String(st?.size)} ${String(st?.mtimeMs)}`;
+  });
+  return createHash("sha256").update([head.stdout, diff.stdout, ...untracked].join("\n")).digest("hex");
 }
 
 function isInfra(out) {

@@ -371,7 +371,10 @@ Each run ends in one of four outcomes:
 | `STOP` (exit 4) | Retry budget spent, the same findings came back unchanged, or infra kept failing | Stop and show `.gates/escalation.md` to a person |
 
 The limits are in `rules/gate-policy.json`: 5 consecutive code failures, 2
-identical failures in a row, 2 infra failures. A wrong tool version counts as
+identical failures in a row, 2 infra failures. A failing run counts only when
+something was edited since the last one: running the gate again on an
+unchanged working tree, to read its output, gives the same failure and uses no
+attempt. A wrong tool version counts as
 infra on purpose. Told to fix it in code, an agent tends to downgrade the
 project (go.mod, a pin) to match the tool.
 

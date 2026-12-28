@@ -2,7 +2,7 @@
 // node --test tooling/scripts/gate.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -107,4 +107,51 @@ test("missing Node type definitions are infra, not thousands of code findings", 
   const r = gate(root, failWith("src/s3.ts(62,9): error TS2591: Cannot find name 'Buffer'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node` and then add 'node' to the types field in your tsconfig."));
   assert.equal(r.code, 3);
   assert.equal(r.out.status, "infra");
+});
+
+// A sandbox that is a git repository with one commit, so the gate can tell
+// whether anything was edited between two runs.
+function repo() {
+  const root = sandbox();
+  writeFileSync(path.join(root, ".gitignore"), ".gates/\n");
+  writeFileSync(path.join(root, "a.go"), "package a\n");
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: root, encoding: "utf8" });
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  return root;
+}
+
+test("the same findings with nothing edited in between are not a new attempt", () => {
+  const root = repo();
+  const same = failWith("a.go:1:1: BE-002: SQL built from strings");
+  assert.equal(gate(root, same).out.attempt, 1);
+  // Run again to read the output: still a failure, not counted, not a stop.
+  for (let i = 0; i < 3; i++) {
+    const again = gate(root, same);
+    assert.equal(again.code, 1);
+    assert.equal(again.out.attempt, 1);
+    assert.match(again.out.reason, /nothing was edited since the last run/);
+  }
+});
+
+test("the same findings after an edit stop the gate: the edit changed nothing", () => {
+  const root = repo();
+  const same = failWith("a.go:1:1: BE-002: SQL built from strings");
+  gate(root, same);
+  writeFileSync(path.join(root, "a.go"), "package a // edited\n");
+  const second = gate(root, same);
+  assert.equal(second.code, 4);
+  assert.match(readFileSync(path.join(root, ".gates/escalation.md"), "utf8"), /same findings came back 2 times/);
+});
+
+test("a new untracked file counts as an edit, and other findings from an unchanged tree count", () => {
+  const root = repo();
+  const same = failWith("a.go:1:1: BE-002: SQL built from strings");
+  gate(root, same);
+  writeFileSync(path.join(root, "b.go"), "package a\n");
+  assert.equal(gate(root, same).code, 4);
+  const other = repo();
+  gate(other, same);
+  assert.equal(gate(other, failWith("a.go:2:1: BE-003: no timeout")).out.attempt, 2);
 });
