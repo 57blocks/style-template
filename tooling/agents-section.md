@@ -3,6 +3,8 @@
 - Every finding names its rule: `__STYLE__ rules <id>` prints that rule and
   why (`__STYLE__ rules` gives the files). __DIR__/project.json says where this
   project's code, migrations and API spec are.
+- After adding or removing a service, package, migrations directory or API
+  spec, run `__STYLE__ sync` so project.json covers it; commit the change.
 - Run `__STYLE__ gate check` after a change and fix every finding it
   reports. A `warning:` finding is a rule this project has turned down for now
   (__DIR__/levels.json); don't add new ones.

@@ -25,6 +25,10 @@
 //   style init <dir> [options]   set a project up (see init.mjs)
 //   style upgrade [<version>]    move to the newest (or that) release, install it,
 //                                and bring the project up to it (upgrade.mjs)
+//   style sync [--dry-run]       bring .style/project.json up to the project as it
+//                                is now (stacks, sources, test reports, migrations,
+//                                API specs), with the packages' style scripts; the
+//                                installed template stays (init.mjs)
 //   style hook                   the protect hook (.claude/settings.json runs it)
 //   style rules [<id> ...]       one rule's text and why (rules.mjs); no id: where the rule texts are
 
@@ -60,9 +64,10 @@ else if (cmd === "gate") status = run("gate", rest);
 else if (cmd === "level") status = run("level", rest);
 else if (cmd === "init") status = run("init", rest);
 else if (cmd === "upgrade") status = run("upgrade", rest);
+else if (cmd === "sync") status = run("init", [PROJECT.root, "--sync", ...rest]);
 else if (cmd === "hook") status = run("protect-hook", rest);
 else if (cmd === "rules") status = run("rules", rest); else {
-  console.error("usage: style <check|sg|sql|migrations|api|jobs|lock|tests|review|gate|level|init|upgrade|hook|rules> [args]");
+  console.error("usage: style <check|sg|sql|migrations|api|jobs|lock|tests|review|gate|level|init|upgrade|sync|hook|rules> [args]");
   status = 2;
 }
 process.exit(status);

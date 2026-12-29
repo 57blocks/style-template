@@ -503,6 +503,7 @@ The project then runs the installed template:
 | `style gate check` | The same through the gate, for agents |
 | `style lock` | Record what a change adds: new migrations (`--migrations` starts locking them) and the tests that ran; `--replace=<old id> --by=<new id>` records a test renamed, moved or merged into a new one; `--accept-removals` takes out tests that no longer run (a person's call); `--ci` checks instead |
 | `style upgrade [version]` | Move to the newest (or given) release (below) |
+| `style sync [--dry-run]` | Bring `.style/project.json` and the style scripts up to the project's layout; the template stays (below) |
 | `style rules [<id> ...]` | One rule and why; no id: where RULES.md and REVIEW.md are |
 
 `.style/protected.json` protects what defines passing: `.style/*.json`,
@@ -592,6 +593,35 @@ that doesn't apply to your framework or database reports nothing.
 Then fix the findings, or turn rules down with `style level` (a reviewed
 change, with a reason); set each back to error with `style level <id> error`.
 
+### When the project's layout changes
+
+Init writes `.style/project.json` once. When a service, a package, a stack, a
+migrations directory or an API spec is added or removed later, run
+`.style/node_modules/.bin/style sync` (`npm run style -- sync`). It detects the
+project again, the way init does, and brings `project.json` up to it. It also
+keeps the style scripts in the `package.json` files current: a package that
+appeared and runs tests gets its `style:test`, like init gives one. Nothing
+else changes: the installed template, the levels, AGENTS.md and the reports
+stay. `--dry-run` only prints what it would change.
+
+| Field | Added | Taken out |
+|---|---|---|
+| `sources` | a source directory that appeared | one that is gone |
+| `stacks` | a stack that got its first source directory | one with no source directory left |
+| `testReports` | the default path of a new stack; a new JVM module's report directory | a removed stack's; a removed JVM module's |
+| `migrations` | a directory that appeared (locked as a baseline if the project locks its migrations) | one that is gone and has no lock |
+| `apis` | a spec that appeared, with no tests yet | never |
+
+An entry that still exists stays as the project has it, and a detected
+directory inside or around a listed one isn't added, so a `sources` entry a
+person narrowed stays narrow. A migrations directory that is gone but has a
+lock, and an API spec that is gone, stay listed and are reported: taking one
+out would stop a check, which is a person's call. `apis[].tests`, `jobs` and
+`layers` are never detected, so sync never touches them. New sources may bring
+findings: run `style check` afterwards and commit what sync wrote
+(`project.json`, any `package.json`, and `.style/locks/` when a directory was
+locked).
+
 ### Upgrading to a newer template
 
 Run `.style/node_modules/.bin/style upgrade` (`npm run style -- upgrade`). It
@@ -603,13 +633,15 @@ the new version's code. `style upgrade 1.2.0` moves to a given release instead,
 version already installed (after changing the dependency by hand). It keeps the
 project's decisions:
 
-- It finds migrations directories that appeared since and adds them to
-  `project.json`. If the project locks its migrations already (any lock in
-  `.style/locks/`), it locks them too; existing locks are untouched.
+- It does what `style sync` does (above): `project.json` follows the
+  project's stacks, sources, test reports, migrations directories and API
+  specs. UPGRADE.md lists what it added and took out.
+- If the project locks its migrations already (any lock in `.style/locks/`),
+  it locks a new migrations directory too; existing locks are untouched.
   A directory under a test path isn't added. One an older init listed stays,
   since that is the project's decision: UPGRADE.md names it, and a person
   removes it from `migrations` and deletes its lock in `.style/locks/`.
-- It finds API specs that appeared since and adds them to `apis` with no
+- An API spec that appeared since joins `apis` with no
   tests (`"tests": {}`): the spec alone is checked until you set the
   directories of its contract tests. UPGRADE.md lists them.
 - It replaces the AGENTS.md rules section in place and updates the hook. A
@@ -777,7 +809,7 @@ keeps its `.js` name.
 | `lock` | In a change: record its new migrations and, after they ran, its tests; commit the locks (BE-007, BE-026) |
 | `rule` | One rule and why: `make rule ID=BE-016` |
 | `review` | Before a PR: a brief for the review rules (REV-xxx) for a fresh-context reviewer; `BASE=<ref>` overrides the base |
-| `style check`, `style gate`, `style lock`, `style tests`, `style review`, `style upgrade` | The same checks in a project set up by `init.mjs` (section 11) |
+| `style check`, `style gate`, `style lock`, `style tests`, `style review`, `style sync`, `style upgrade` | The same checks in a project set up by `init.mjs` (section 11) |
 
 ### 15.2 Spec extensions
 

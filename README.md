@@ -79,6 +79,7 @@ stack's example code instead (`--stack=go|python|ts|jvm`).
 | `style level [ids level]` | List rule levels, or set them: `style level BE-016 BE-024 warn --reason=… --for=90d`; `--baseline` regenerates it from today's findings |
 | `style init [dir]` | Set a project up |
 | `style upgrade [version]` | Move to the newest (or given) release and bring the project up to it |
+| `style sync [--dry-run]` | Bring `.style/project.json` (stacks, sources, test reports, migrations, API specs) and the packages' style scripts up to the project's layout; the template stays |
 | `style rules [<id> ...]` | One rule and why (`style rules BE-016`), so an agent reads that instead of all of RULES.md; no id: where the rule texts are |
 
 `style` here is `.style/node_modules/.bin/style`, or `npm run style --` in a

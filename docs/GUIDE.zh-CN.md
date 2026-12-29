@@ -322,6 +322,7 @@ node tooling/scripts/gate.mjs check --reset
 | `style gate check` | 同上，通过 gate 运行，供 agent 使用 |
 | `style lock` | 记录改动新增的东西：新迁移（`--migrations` 开始锁定迁移）和跑过的测试；`--replace=<旧 id> --by=<新 id>` 记录改名、移动或合并成新测试的测试；`--accept-removals` 去掉不再运行的测试（人的决定）；`--ci` 只检查 |
 | `style upgrade [version]` | 升级到最新（或指定）的版本（见下文） |
+| `style sync [--dry-run]` | 把 `.style/project.json` 和 style script 更新到项目现在的结构，不动模板（见下文） |
 | `style rules [<id> ...]` | 一条规则及其原因；不带编号时显示 RULES.md 和 REVIEW.md 在哪里 |
 
 `.style/protected.json` 保护的是决定“什么算通过”的文件：`.style/*.json`、`.style/.gitignore` 和 `.style/locks/**`。ADOPTION.md 和 UPGRADE.md 只是说明，不受保护。要让这些路径的改动必须经过规则负责人审核，把它们加进 CODEOWNERS（`/.style/*.json`、`/.style/.gitignore`、`/.style/locks/`，各自配上 `@your-org/backend-rules`）。只有在 branch protection 或 ruleset 要求 code owner 审核时，CODEOWNERS 才会阻止合并；GitHub 免费套餐下的私有仓库两者都开不了，这时唯一的防线就是保护 hook。
@@ -358,12 +359,27 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 
 之后修复这些问题，或者用 `style level` 调低规则（需要写理由，并经过审核）；用 `style level <id> error` 把规则调回 error。
 
+### 项目结构变化之后
+
+init 只写一次 `.style/project.json`。之后新增或移除了服务、包、技术栈、迁移目录或 API spec，运行 `.style/node_modules/.bin/style sync`（或 `npm run style -- sync`）。它按 init 的方式重新探测项目，把 `project.json` 更新到现状；同时让各个 `package.json` 里的 style script 保持最新：新出现且有测试的包会得到自己的 `style:test`，和 init 给的一样。其他都不动：已安装的模板、规则级别、AGENTS.md 和报告保持原样。`--dry-run` 只打印会改什么。
+
+| 字段 | 加入 | 移除 |
+|---|---|---|
+| `sources` | 新出现的源码目录 | 已经不存在的目录 |
+| `stacks` | 有了第一个源码目录的技术栈 | 没有任何源码目录的技术栈 |
+| `testReports` | 新技术栈的默认路径；新 JVM 模块的报告目录 | 被移除的技术栈的路径；被移除的 JVM 模块的报告目录 |
+| `migrations` | 新出现的目录（项目已在锁定迁移时，作为基线锁定） | 已经不存在且没有锁文件的目录 |
+| `apis` | 新出现的 spec，`tests` 为空 | 从不移除 |
+
+仍然存在的条目保持项目里的写法；探测到的目录如果在某个已列目录之内，或者包含它，就不会加进来，所以人为收窄过的 `sources` 不会被放宽。已经不存在但有锁文件的迁移目录、已经不存在的 API spec 会保留并报告出来：移除它们会让某项检查停掉，这由人决定。`apis[].tests`、`jobs` 和 `layers` 不是探测出来的，sync 不会动。新的源码目录可能带来新的问题：之后运行 `style check`，并提交 sync 写过的文件（`project.json`、改到的 `package.json`，锁定了新目录时连同 `.style/locks/`）。
+
 ### 升级到新版模板
 
 运行 `.style/node_modules/.bin/style upgrade`（或 `npm run style -- upgrade`）。它会找到最新的版本，即 git 依赖里最高的 `vX.Y.Z` tag，或者 registry 上的最新版本；把 `.style/package.json` 指向它，用 `npm --prefix .style install` 安装（同时更新 lock），然后用新版本的代码执行升级。`style upgrade 1.2.0` 升级到指定版本，`--dry-run` 只显示会升级到哪个版本，`--no-bump` 则用已经安装的版本执行升级（适用于手动改过依赖的情况）。它会保留项目自己的决定：
 
-- 找出之后新增的迁移目录，加进 `project.json`。如果项目已经在锁定迁移（`.style/locks/` 里有锁文件），也会锁定它们；已有的锁文件不动。测试路径下的目录不会加进来。旧版 init 已经列进去的会保留（这是项目自己的决定）：UPGRADE.md 会点名，由人从 `migrations` 里删掉它，并删除 `.style/locks/` 下对应的锁文件。
-- 找出之后新增的 API spec，加进 `apis`，`tests` 为空（`"tests": {}`）：在你填上它的契约测试目录之前，只检查 spec 本身。UPGRADE.md 会列出它们。
+- 做 `style sync` 做的事（见上文）：`project.json` 跟上项目的技术栈、源码目录、测试报告、迁移目录和 API spec。UPGRADE.md 会列出加了什么、移除了什么。
+- 如果项目已经在锁定迁移（`.style/locks/` 里有锁文件），也会锁定新增的迁移目录；已有的锁文件不动。测试路径下的目录不会加进来。旧版 init 已经列进去的会保留（这是项目自己的决定）：UPGRADE.md 会点名，由人从 `migrations` 里删掉它，并删除 `.style/locks/` 下对应的锁文件。
+- 之后新增的 API spec 会加进 `apis`，`tests` 为空（`"tests": {}`）：在你填上它的契约测试目录之前，只检查 spec 本身。UPGRADE.md 会列出它们。
 - 原地替换 AGENTS.md 里的规则一节，并更新 hook。之后新增的、或者一直没有导入的 `CLAUDE.md` 和 `GEMINI.md`，会补上导入。
 - 重新测量。旧版 init 生成的 warn 级别，一旦对应规则没有问题了就会删掉，规则恢复为 error。处于 error 且有问题的规则会被列出来，并附上调低它们的命令，升级本身从不调低规则。由人设置的级别永远不会被修改。
 - 按项目现状重写 `.style/ADOPTION.md`：源码目录、迁移、spec、测试报告，以及每条规则的问题数和它的级别。
@@ -476,7 +492,7 @@ init 会加一个 `style:test` 脚本，运行每个包的测试并输出报告�
 | `lock` | 在改动里记录新迁移，以及跑过的新测试，并提交锁（BE-007、BE-026） |
 | `rule` | 一条规则及其原因：`make rule ID=BE-016` |
 | `review` | 开 PR 前：给上下文全新的评审者看的评审规则（REV-xxx）简报；`BASE=<ref>` 指定基准分支 |
-| `style check`、`style gate`、`style lock`、`style tests`、`style review`、`style upgrade` | 由 `init.mjs` 接入的项目里的同一组检查（见第 11 节） |
+| `style check`、`style gate`、`style lock`、`style tests`、`style review`、`style sync`、`style upgrade` | 由 `init.mjs` 接入的项目里的同一组检查（见第 11 节） |
 
 ### 15.2 Spec 扩展
 

@@ -53,6 +53,7 @@ npx 从一份临时副本运行 init，项目自己的依赖里不会多出任�
 | `style level [ids level]` | 查看或设置规则级别：`style level BE-016 BE-024 warn --reason=… --for=90d`；`--baseline` 按当前的检查结果重新生成 |
 | `style init [dir]` | 接入项目 |
 | `style upgrade [version]` | 升级到最新（或指定）的版本，并让项目跟上它 |
+| `style sync [--dry-run]` | 把 `.style/project.json`（技术栈、源码目录、测试报告、迁移目录、API spec）和各包的 style script 更新到项目现在的结构，不动模板 |
 | `style rules [<id> ...]` | 一条规则及其原因（`style rules BE-016`），agent 读这一条，而不是整份 RULES.md；不带编号时显示规则文档的位置 |
 
 这里的 `style` 指 `.style/node_modules/.bin/style`；在有这些 script 的项目里也可以用 `npm run style --`。检查结果按规则分组，每条规则的修法只写一次，最后有一行汇总；加 `--format=lines`（或设置 `STYLE_FORMAT=lines`）则改为每个问题一行 `file:line: message`，方便工具解析和 grep（`style gate` 用的就是这种格式）。

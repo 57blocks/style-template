@@ -25,7 +25,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -741,6 +741,61 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   const js = tmp({ "package.json": "{}\n", "src/app.js": "x\n" });
   const rj = initAt(js);
   if (rj.status === 0 || !rj.stderr.includes("plain JavaScript isn't covered")) problems.push(`init (detect): a plain JavaScript project wasn't refused with the reason: ${rj.stderr.trim()}`);
+
+  // style sync brings project.json up to the project as it is now, and only that.
+  const sp = tmp({ "package.json": '{ "private": true, "workspaces": ["svc", "api"] }\n', "svc/package.json": '{ "scripts": { "test": "vitest run" } }\n', "svc/tsconfig.json": "{}\n", "svc/src/app/a.ts": "export const x = 1;\n", "svc/migrations/0001_a.sql": "SELECT 1;\n", "old/tsconfig.json": "{}\n", "old/src/o.ts": "export const o = 1;\n" });
+  run("node", [path.join(ROOT, "tooling/scripts/init.mjs"), sp, "--today=2026-01-01", "--no-install", "--lock"]);
+  const projFile = path.join(sp, ".style/project.json");
+  const sync = (...a) => run("node", [path.join(ROOT, "tooling/scripts/cli.mjs"), "sync", ...a], sp);
+  const before = readFileSync(projFile, "utf8");
+  const s0 = sync();
+  if (s0.status !== 0 || !s0.stdout.includes("nothing to change") || readFileSync(projFile, "utf8") !== before) problems.push(`style sync: changed a project that matches its project.json: ${s0.stdout}${s0.stderr}`);
+  // A person narrowed svc/src and set the report path; a package, a stack, a
+  // spec and a migrations directory appeared; a package and a locked
+  // migrations directory went.
+  const narrowed = readJson(projFile);
+  narrowed.sources.ts = ["svc/src/app", "old/src"];
+  narrowed.testReports.ts = "reports/ts";
+  writeFileSync(projFile, `${JSON.stringify(narrowed, null, 2)}\n`);
+  const put = (f, t) => {
+    mkdirSync(path.dirname(path.join(sp, f)), { recursive: true });
+    writeFileSync(path.join(sp, f), t);
+  };
+  put("api/tsconfig.json", "{}\n");
+  put("api/package.json", '{ "scripts": { "test": "vitest run" } }\n');
+  put("api/src/b.ts", "export const y = 1;\n");
+  put("api/migrations/0001_b.sql", "SELECT 1;\n");
+  put("api/test/migrations/0001_seed.sql", "SELECT 1;\n");
+  put("api/openapi.yaml", "openapi: 3.1.0\npaths: {}\n");
+  put("worker/go.mod", "module x\n");
+  put("worker/main.go", "package main\n");
+  rmSync(path.join(sp, "old"), { recursive: true });
+  rmSync(path.join(sp, "svc/migrations"), { recursive: true });
+  const edited = readFileSync(projFile, "utf8");
+  const sd = sync("--dry-run");
+  if (sd.status !== 0 || !sd.stdout.includes("+ sources.ts: api/src") || readFileSync(projFile, "utf8") !== edited) problems.push(`style sync --dry-run: wrote, or didn't say what it would change: ${sd.stdout}${sd.stderr}`);
+  const s1 = sync();
+  const sj = readJson(projFile);
+  const wantSync = {
+    stacks: ["go", "ts"],
+    sources: { ts: ["svc/src/app", "api/src"], go: "worker" },
+    testReports: { ts: "reports/ts", go: ".style/.gates/reports/go.jsonl" },
+    apis: [{ spec: "api/openapi.yaml", tests: {} }],
+    migrations: ["svc/migrations", "api/migrations"],
+  };
+  const gotSync = { stacks: sj.stacks, sources: sj.sources, testReports: sj.testReports, apis: sj.apis, migrations: sj.migrations };
+  if (s1.status !== 0 || JSON.stringify(gotSync) !== JSON.stringify(wantSync)) problems.push(`style sync: project.json is ${JSON.stringify(gotSync)}, want ${JSON.stringify(wantSync)}: ${s1.stderr}`);
+  if (!s1.stdout.includes("- sources.ts: old/src (gone)") || !s1.stdout.includes("! migrations: svc/migrations (gone, but .style/locks/svc/migrations.lock records its migrations"))
+    problems.push(`style sync: doesn't report the package that went or the locked migrations directory that went: ${s1.stdout}`);
+  if (!existsSync(path.join(sp, ".style/locks/api/migrations.lock"))) problems.push("style sync: didn't lock a new migrations directory in a project that locks");
+  // The new package gets its style:test, like init gives one; its own test script stays.
+  const apiPkg = readJson(path.join(sp, "api/package.json"));
+  const apiTest = apiPkg?.scripts?.["style:test"] ?? "";
+  if (!s1.stdout.includes("+ scripts: api/package.json (style:test)") || !apiTest.includes("reports/ts/") || apiPkg.scripts.test !== "vitest run") problems.push(`style sync: a new package's style:test is ${JSON.stringify(apiTest)}: ${s1.stdout}`);
+  if (!sd.stdout.includes("+ scripts: api/package.json")) problems.push("style sync --dry-run: doesn't say it would add the new package's style:test");
+  if (sj.kind !== "existing" || sj.jobs !== null || !sj.$comment) problems.push("style sync: changed a field init doesn't detect");
+  const s2 = sync();
+  if (!s2.stdout.includes("nothing to write") || readFileSync(projFile, "utf8") !== `${JSON.stringify(sj, null, 2)}\n`) problems.push(`style sync: a second run changed project.json: ${s2.stdout}`);
 }
 
 // `style level` sets levels by id or glob, needs a reason below error, removes

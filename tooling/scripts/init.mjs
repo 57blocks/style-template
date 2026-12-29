@@ -2,7 +2,7 @@
 // Sets a project up with the rules in one command, like `git init`.
 //
 //   node <style-template>/tooling/scripts/init.mjs [<dir>] [--stack=go|python|ts|jvm]
-//        [--source=<npm spec>] [--lock] [--upgrade] [--dry-run] [--no-install]
+//        [--source=<npm spec>] [--lock] [--upgrade] [--sync] [--dry-run] [--no-install]
 //        [--grace-days=90] [--today=YYYY-MM-DD]
 //
 // Everything the rules need goes in one directory, .style/:
@@ -34,10 +34,15 @@
 // command that would defer them (--grace-days sets its --for), and the
 // project decides.
 //
+// --sync, run by `style sync`, brings the fields of project.json that init
+// detects (stacks, sources, testReports, migrations, apis) up to the project as
+// it is now, and the style scripts in the package.json files with it. It
+// writes nothing else: the installed template, the levels and AGENTS.md stay.
+//
 // --upgrade, run by `style upgrade` (upgrade.mjs) once the newer version is
-// installed, keeps the project's decisions: it finds migrations
-// directories that appeared since (and locks them if the project locks its
-// migrations already) and API specs that appeared since, replaces the AGENTS.md rules
+// installed, keeps the project's decisions: it does what --sync does (new
+// migrations directories are locked if the project locks its migrations
+// already), replaces the AGENTS.md rules
 // section, and re-measures: a warn level an older init wrote is removed once
 // its rule has no findings, a rule failing at error is reported (never turned
 // down), and a level a person wrote is never changed. It also moves a project set up by an older init (rules/,
@@ -66,6 +71,9 @@ const dryRun = args.includes("--dry-run");
 // mostly adopted by projects in development, whose migrations may still change.
 const lockNow = args.includes("--lock");
 const upgrade = args.includes("--upgrade");
+// --sync (`style sync`): bring what init detected in project.json up to the
+// project as it is now, and nothing else. The installed template stays.
+const sync = args.includes("--sync");
 const install = !args.includes("--no-install");
 const today = opt("today", new Date().toISOString().slice(0, 10));
 const graceDays = Number(opt("grace-days", "90"));
@@ -991,6 +999,115 @@ function consoleText(sections, todo, report) {
 const moves = []; // [from, to] relative to the target: an older layout moving into .style/
 const removals = []; // an older layout's template files, relative to the target
 
+// --- keeping project.json in step with the project -----------------------------
+
+const within = (a, b) => b === "." || a === b || a.startsWith(`${b}/`);
+const overlaps = (a, b) => within(a, b) || within(b, a);
+const shaped = (xs) => (xs.length === 0 ? null : xs.length === 1 ? xs[0] : xs);
+const JVM_REPORT = /(^|\/)(build\/test-results\/test|target\/surefire-reports)$/;
+
+// Brings the fields init detects (stacks, sources, testReports, migrations,
+// apis) up to the project as it is now; `style sync` and upgrade share it. What
+// appeared is added. A source directory that is gone is taken out, and its
+// stack with it once none is left. An entry that still exists stays as the
+// project has it, whether or not detection would find it, and a detected
+// directory inside (or around) a listed one isn't added: a person narrowed it.
+// A migrations directory with a lock and an API spec stay even when they are
+// gone, since dropping one would stop a check: they are reported (`!`) for a
+// person. apis[].tests, jobs and layers are never detected, so never touched.
+function syncDetected(proj, found, locking) {
+  const changes = [];
+  const note = (sign, field, value, why = "") => changes.push({ sign, field, value, why });
+  const there = (d) => existsSync(inTarget(d));
+  proj.stacks ??= [];
+  proj.sources ??= {};
+  proj.testReports ??= {};
+  const defaults = testReportsFor(found).paths;
+  for (const s of STACK_NAMES) {
+    const cur = [proj.sources[s] ?? []].flat();
+    const kept = cur.filter(there);
+    for (const d of cur.filter((d) => !there(d))) note("-", `sources.${s}`, d, "gone");
+    const add = [found.sources[s] ?? []].flat().filter((d) => !kept.some((k) => overlaps(k, d)));
+    for (const d of add) note("+", `sources.${s}`, d);
+    const next = [...kept, ...add];
+    if (next.length === 0) {
+      delete proj.sources[s];
+      if (proj.stacks.includes(s)) note("-", "stacks", s, "no sources left");
+      if (s in proj.testReports) note("-", `testReports.${s}`, [proj.testReports[s]].flat().join(", "), "its stack is gone");
+      delete proj.testReports[s];
+      proj.stacks = proj.stacks.filter((x) => x !== s);
+      continue;
+    }
+    if (kept.length !== cur.length || add.length > 0) proj.sources[s] = shaped(next);
+    if (!proj.stacks.includes(s)) {
+      note("+", "stacks", s);
+      proj.stacks = STACK_NAMES.filter((x) => x === s || proj.stacks.includes(x));
+    }
+    if (!(s in proj.testReports)) {
+      if (defaults[s] === undefined) continue;
+      proj.testReports[s] = defaults[s];
+      note("+", `testReports.${s}`, [defaults[s]].flat().join(", "));
+    } else if (s === "jvm") {
+      // One report directory per build module: follow the modules.
+      const reports = [proj.testReports.jvm].flat();
+      const live = reports.filter((r) => !JVM_REPORT.test(r) || there(r.replace(JVM_REPORT, "") || "."));
+      const fresh = [defaults.jvm ?? []].flat().filter((r) => !reports.includes(r));
+      for (const r of reports.filter((r) => !live.includes(r))) note("-", "testReports.jvm", r, "its module is gone");
+      for (const r of fresh) note("+", "testReports.jvm", r);
+      if (live.length !== reports.length || fresh.length > 0) proj.testReports.jvm = shaped([...live, ...fresh]);
+    }
+  }
+
+  const lockOf = (d) => `${DIR}/locks/${d}.lock`;
+  const curM = [proj.migrations ?? []].flat();
+  const keptM = curM.filter((d) => there(d) || there(lockOf(d)));
+  for (const d of curM.filter((d) => !keptM.includes(d))) note("-", "migrations", d, "gone");
+  for (const d of keptM.filter((d) => !there(d))) note("!", "migrations", d, `gone, but ${lockOf(d)} records its migrations (BE-007): restore it, or a person takes it out of migrations and deletes that lock`);
+  const addedMigrations = [found.migrations ?? []].flat().filter((d) => !curM.includes(d));
+  for (const d of addedMigrations) note("+", "migrations", d, locking ? "locked as a baseline" : "not locked: the project doesn't lock its migrations yet");
+  if (keptM.length !== curM.length || addedMigrations.length > 0) proj.migrations = shaped([...keptM, ...addedMigrations]);
+
+  proj.apis ??= [];
+  for (const a of proj.apis) if (!there(a.spec)) note("!", "apis", a.spec, "gone: export the spec again, or a person removes its entry");
+  const addedApis = found.apis.filter((a) => !proj.apis.some((known) => known.spec === a.spec));
+  for (const a of addedApis) note("+", "apis", a.spec, "no tests yet: set its tests once it has contract tests");
+  proj.apis.push(...addedApis);
+  return { changes, addedMigrations, addedSpecs: addedApis.map((a) => a.spec), writes: changes.some((c) => c.sign !== "!") };
+}
+
+const changeLine = (c) => `${c.sign} ${c.field}: ${c.value}${c.why ? ` (${c.why})` : ""}`;
+
+// style sync: project.json, and the style scripts in the package.json files (a
+// package that appeared and runs tests gets its style:test, like init gives
+// one). Levels, AGENTS.md, the hook, the reports and the installed template
+// are upgrade's.
+function runSync() {
+  const file = inTarget(`${DIR}/project.json`);
+  if (!existsSync(file)) fail(`style sync: ${target} has no ${DIR}/project.json; ${existsSync(inTarget("rules/project.json")) ? `it has an older layout, which \`style upgrade\` moves into ${DIR}/` : "set it up with init first"}.`);
+  const proj = JSON.parse(readFileSync(file, "utf8"));
+  if (proj.template) fail("style sync: that is the template itself.");
+  if ("spec" in proj || "tests" in proj) fail(`style sync: ${DIR}/project.json was written by an older version (spec, tests); run \`${STYLE_BIN} upgrade\` first.`);
+  const locking = isLocking();
+  const found = detect(target);
+  const { changes, addedMigrations, writes: changed } = syncDetected(proj, found, locking);
+  if (changed && !dryRun) {
+    writeFileSync(file, json(proj));
+    if (locking) for (const d of addedMigrations) runScript("check-migrations", [d, "--update", "--start", "--all-rules"]);
+  }
+  // The scripts go by the stacks the project has now, and by testReports.ts as
+  // it is written (planScripts reads it), so they come after project.json.
+  planScripts({ ...found, stacks: proj.stacks });
+  const scripts = writes.filter((w) => path.basename(w.rel) === "package.json");
+  if (!dryRun) for (const w of scripts) writeFileSync(inTarget(w.rel), w.content);
+  for (const w of scripts) changes.push({ sign: "+", field: "scripts", value: w.rel, why: w.rel === "package.json" ? "the style scripts" : "style:test" });
+  if (changes.length === 0) return console.log(`style sync: ${DIR}/project.json and the style scripts match the project; nothing to change.`);
+  const wrote = [...(changed ? [`${DIR}/project.json`] : []), ...scripts.map((w) => w.rel)];
+  console.log(`style sync${dryRun ? " (dry run)" : ""}: ${wrote.length ? `${dryRun ? "would update" : "updated"} ${wrote.join(", ")}` : "nothing to write"}.`);
+  for (const c of changes) console.log(`  ${changeLine(c)}`);
+  for (const n of notes) console.log(`note: ${n}`.replaceAll("`", ""));
+  if (wrote.length && !dryRun) console.log(`Next: \`${cmd().check}\` (new sources may bring findings), then commit ${wrote.join(", ")}${locking && addedMigrations.length ? ` and ${DIR}/locks/` : ""}.`.replaceAll("`", ""));
+}
+
 const testMigrations = [];
 
 function planUpgrade() {
@@ -1055,18 +1172,15 @@ function planUpgrade() {
     }
   }
 
-  // Migrations directories that appeared since are added, and locked as a
-  // baseline if the project locks its migrations already. API specs that
-  // appeared since join apis with no tests yet: the spec alone is checked.
+  // What init detects is brought up to the project as it is now (syncDetected).
+  // New migrations directories are locked as a baseline if the project locks
+  // its migrations already; new API specs join apis with no tests yet.
   const found = existing ? detect(target) : null;
-  const cur = [proj.migrations ?? []].flat();
-  const added = found ? [found.migrations ?? []].flat().filter((d) => !cur.includes(d)) : [];
   proj.apis ??= [];
-  const addedApis = found ? found.apis.filter((a) => !proj.apis.some((known) => known.spec === a.spec)) : [];
-  if (added.length > 0 || addedApis.length > 0 || legacy || hasOldFields) {
-    const all = [...cur, ...added];
-    proj.migrations = all.length === 0 ? null : all.length === 1 ? all[0] : all;
-    proj.apis = [...proj.apis, ...addedApis];
+  const synced = found ? syncDetected(proj, found, legacy || isLocking()) : { changes: [], addedMigrations: [], addedSpecs: [], writes: false };
+  const added = synced.addedMigrations;
+  if (synced.writes || legacy || hasOldFields) {
+    proj.migrations ??= null;
     const i = writes.findIndex((w) => w.rel === `${DIR}/project.json`);
     if (i >= 0) writes.splice(i, 1);
     plan(`${DIR}/project.json`, json({ ...proj, $comment: PROJECT_COMMENT }), true);
@@ -1083,7 +1197,7 @@ function planUpgrade() {
   planHook();
   planSkill();
   planScripts(found);
-  globalThis.upgradeState = { legacy, added, addedSpecs: addedApis.map((a) => a.spec), locking: legacy || isLocking(), unprotectedNotes, proj, existing };
+  globalThis.upgradeState = { legacy, added, addedSpecs: synced.addedSpecs, layout: synced.changes.filter((c) => !(c.sign === "+" && (c.field === "migrations" || c.field === "apis"))), locking: legacy || isLocking(), unprotectedNotes, proj, existing };
 }
 
 // The project locks its migrations once any lock is recorded.
@@ -1094,7 +1208,7 @@ function isLocking() {
 }
 
 function finishUpgrade() {
-  const { legacy, added, addedSpecs, locking, unprotectedNotes, proj, existing } = globalThis.upgradeState;
+  const { legacy, added, addedSpecs, layout, locking, unprotectedNotes, proj, existing } = globalThis.upgradeState;
   for (const [from, to] of moves) {
     mkdirSync(path.dirname(inTarget(to)), { recursive: true });
     renameSync(inTarget(from), inTarget(to));
@@ -1143,6 +1257,7 @@ function finishUpgrade() {
       ? [`- Migrations directories under a test path: ${list(testMigrations)}. Init no longer lists these (they set up tests and aren't applied history), and upgrade leaves a listed one alone. To stop checking one, a person removes it from \`migrations\` in ${DIR}/project.json and deletes its lock (${testMigrations.map((d) => `\`${DIR}/locks/${d}.lock\``).join(", ")}) if it has one.`]
       : []),
     `- New API specs, added to \`apis\` in ${DIR}/project.json with no tests yet (set each one's \`tests\` once it has contract tests): ${addedSpecs.length ? list(addedSpecs) : "none"}.`,
+    ...(layout.length ? [`- ${DIR}/project.json brought in step with the project (\`${cmd().run} sync\` does this alone): ${layout.map((c) => `\`${changeLine(c)}\``).join("; ")}.`] : []),
     `- Back at error (no findings left): ${raised.length ? raised.join(", ") : "none"}.`,
     `- Failing at error: ${failing.length ? `${failing.map(([id, n]) => `${id} (${String(n)})`).join(", ")}. Fix them, or defer some: \`${deferCommand(failing.map(([id]) => id))}\` (all at once: \`${baselineCommand()}\`)` : "none"}.`,
     ...(unprotectedNotes ? [`- ${DIR}/protected.json protects ${STYLE_PROTECTED.map((p) => `\`${p}\``).join(", ")} instead of all of ${DIR}/: ADOPTION.md and UPGRADE.md are notes a person may edit.`] : []),
@@ -1170,6 +1285,7 @@ function finishUpgrade() {
             ...(legacy ? [["layout", `moved into ${DIR}/`]] : []),
             ["new migrations", added.length ? added.join(", ") : "none"],
             ["new API specs", addedSpecs.length ? addedSpecs.join(", ") : "none"],
+            ...(layout.length ? [["project.json", layout.map(changeLine)]] : []),
             ["back at error", raised.length ? raised.join(", ") : "none"],
             ["failing at error", failing.length ? failing.map(([id, n]) => `${id} (${String(n)})`).join(", ") : "none"],
           ],
@@ -1187,9 +1303,13 @@ const QUIET = /^(\.git|\.gitignore|README.*|LICENSE.*|\.DS_Store)$/;
 const entries = existsSync(target) ? readdirSync(target) : [];
 const isNew = entries.every((n) => QUIET.test(n));
 const setUp = existsSync(inTarget(`${DIR}/project.json`)) || existsSync(inTarget("rules/project.json"));
+if (sync) {
+  runSync();
+  process.exit(0);
+}
 if (!upgrade && setUp)
   fail(
-    `init: ${target} was set up before.\n  A newer template:            ${STYLE_BIN} upgrade\n  Start the rule levels over:  ${STYLE_BIN} level --baseline (failing rules listed at error)\n  Fix what init detected:      edit ${DIR}/project.json`,
+    `init: ${target} was set up before.\n  A newer template:            ${STYLE_BIN} upgrade\n  Start the rule levels over:  ${STYLE_BIN} level --baseline (failing rules listed at error)\n  The project's layout changed: ${STYLE_BIN} sync (updates ${DIR}/project.json)\n  Fix what init detected:      edit ${DIR}/project.json`,
   );
 
 if (upgrade) planUpgrade();
