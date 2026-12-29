@@ -513,6 +513,10 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   mk("svc/src/app.ts", "export const x = 1;\n");
   mk("svc/package.json", JSON.stringify({ scripts: { test: "c8 jest --runInBand" } }));
   mk("svc/migrations/0001_init.sql", "SELECT 1;\n");
+  // SQL that sets up tests is not a migrations directory.
+  mk("svc/test/migrations/0001_seed.sql", "SELECT 1;\n");
+  mk("svc/src/test/resources/db/migration/V1__seed.sql", "SELECT 1;\n");
+  mk("svc/testdata/0001_seed.up.sql", "SELECT 1;\n");
   mk("openapi.json");
   mk("AGENTS.md", "# Ours\n\nKeep this.\n");
   // The agents' own files: one that only links AGENTS.md gets the import, one
@@ -579,7 +583,12 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
   // apis, and jobsCode, which it drops.
   const olderProject = readJson(path.join(old, ".style/project.json"));
   delete olderProject.apis;
-  writeFileSync(path.join(old, ".style/project.json"), JSON.stringify({ ...olderProject, spec: "openapi.json", tests: { ts: "svc/test" }, jobsCode: [] }));
+  // An older init also listed the tests' own SQL as migrations: upgrade keeps
+  // what the project lists and says how a person takes it out.
+  writeFileSync(
+    path.join(old, ".style/project.json"),
+    JSON.stringify({ ...olderProject, migrations: ["svc/migrations", "svc/test/migrations"], spec: "openapi.json", tests: { ts: "svc/test" }, jobsCode: [] }),
+  );
   // An older init protected all of .style/.
   const olderProt = readJson(path.join(old, ".style/protected.json"));
   writeFileSync(path.join(old, ".style/protected.json"), JSON.stringify({ ...olderProt, paths: [".style/**", ".claude/settings.json"] }));
@@ -597,7 +606,9 @@ for (const f of testLockFindings("clean.lock")) problems.push(`BE-026 fired wher
     problems.push("init --upgrade: UPGRADE.md doesn't name the new API spec");
   if (!readFileSync(path.join(old, ".style/UPGRADE.md"), "utf8").includes(`npm uninstall ${tplName}`))
     problems.push("init --upgrade: UPGRADE.md doesn't say to remove the root dependency on the template");
-  if (JSON.stringify(p3?.migrations) !== '["svc/migrations","svc/migrations/audit"]') problems.push(`init --upgrade: migrations are ${JSON.stringify(p3?.migrations)}`);
+  if (JSON.stringify(p3?.migrations) !== '["svc/migrations","svc/test/migrations","svc/migrations/audit"]') problems.push(`init --upgrade: migrations are ${JSON.stringify(p3?.migrations)}`);
+  if (!readFileSync(path.join(old, ".style/UPGRADE.md"), "utf8").includes("Migrations directories under a test path: `svc/test/migrations`"))
+    problems.push("init --upgrade: UPGRADE.md doesn't name the listed migrations directory under a test path");
   if (JSON.stringify(readJson(path.join(old, ".style/protected.json"))?.paths) !== '[".style/*.json",".style/.gitignore",".style/locks/**",".claude/settings.json"]')
     problems.push(`init --upgrade: an older protected.json's .style/** became ${JSON.stringify(readJson(path.join(old, ".style/protected.json"))?.paths)}`);
   const readopted = readFileSync(path.join(old, ".style/ADOPTION.md"), "utf8");

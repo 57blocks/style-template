@@ -548,8 +548,9 @@ The project keeps its code, build and linters. Init:
    JavaScript isn't covered. Migrations are found by name: `V1__x.sql`,
    `0001_x.sql` (`.ts`, `.js`, `.py`) under a `migration(s)` path or beside
    Drizzle's journal, `<version>_x/migration.sql` (Prisma), `0001_x.up.sql`
-   (golang-migrate) and Alembic revisions. Fix the file if it guessed wrong or
-   missed something.
+   (golang-migrate) and Alembic revisions. SQL under a test path (`test/`,
+   `tests/`, `__tests__/`, `e2e/`, `fixtures/`, `testdata/`) sets up tests and
+   is left out. Fix the file if it guessed wrong or missed something.
 2. Leaves the migrations unlocked, so a project in development can still
    rewrite them; run `style lock --migrations` before the first release (section 7, "When
    to start locking"). With `--lock` it locks every migration present as the
@@ -605,6 +606,9 @@ project's decisions:
 - It finds migrations directories that appeared since and adds them to
   `project.json`. If the project locks its migrations already (any lock in
   `.style/locks/`), it locks them too; existing locks are untouched.
+  A directory under a test path isn't added. One an older init listed stays,
+  since that is the project's decision: UPGRADE.md names it, and a person
+  removes it from `migrations` and deletes its lock in `.style/locks/`.
 - It finds API specs that appeared since and adds them to `apis` with no
   tests (`"tests": {}`): the spec alone is checked until you set the
   directories of its contract tests. UPGRADE.md lists them.

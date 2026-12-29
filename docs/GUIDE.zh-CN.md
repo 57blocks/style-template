@@ -348,7 +348,7 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 
 项目保留自己的代码、构建和 linter。init 会：
 
-1. 探测技术栈及其源码目录（monorepo 里每个包都算，测试工程不算）、所有迁移目录（包括 `migrations/<数据库>/`）和所有 OpenAPI spec（每个 spec 是 `apis` 中的一项），写进 `.style/project.json`。技术栈靠这些文件识别：go.mod、pyproject.toml（或 Python 代码旁边的 setup.py / requirements.txt）、tsconfig.json、build.gradle(.kts) 或 pom.xml；纯 JavaScript 不在覆盖范围内。迁移靠文件名识别：`V1__x.sql`、`0001_x.sql`（`.ts`、`.js`、`.py`），要在带 `migration(s)` 的路径下或 Drizzle 的 journal 旁边；`<version>_x/migration.sql`（Prisma）；`0001_x.up.sql`（golang-migrate）；Alembic 的 revision。猜错了或者漏了就改这个文件。
+1. 探测技术栈及其源码目录（monorepo 里每个包都算，测试工程不算）、所有迁移目录（包括 `migrations/<数据库>/`）和所有 OpenAPI spec（每个 spec 是 `apis` 中的一项），写进 `.style/project.json`。技术栈靠这些文件识别：go.mod、pyproject.toml（或 Python 代码旁边的 setup.py / requirements.txt）、tsconfig.json、build.gradle(.kts) 或 pom.xml；纯 JavaScript 不在覆盖范围内。迁移靠文件名识别：`V1__x.sql`、`0001_x.sql`（`.ts`、`.js`、`.py`），要在带 `migration(s)` 的路径下或 Drizzle 的 journal 旁边；`<version>_x/migration.sql`（Prisma）；`0001_x.up.sql`（golang-migrate）；Alembic 的 revision。测试路径（`test/`、`tests/`、`__tests__/`、`e2e/`、`fixtures/`、`testdata/`）下的 SQL 是给测试准备数据用的，不算迁移。猜错了或者漏了就改这个文件。
 2. 不锁定迁移，开发中的项目仍然可以改写它们；第一次发布之前运行 `style lock --migrations`（见第 7 节"什么时候开始锁定"）。已经上线的项目加 `--lock`，把现有的全部迁移锁定为基线。今天之前的修改它无从得知；此后，已锁定迁移里的问题不再报告，因为它们无法修复。
 3. 测量，所有规则都保持 error：调低哪些规则、为什么调低，由项目自己决定。`.style/levels.json` 以 error 级别列出每条不通过的规则，附问题数，不带日期；报告给出调低它们的命令 `style level <ids> warn --reason=… --for=90d`（天数由 `--grace-days` 设置）。之后可以用 `style level --baseline` 按检查结果重新生成这份列表。
 4. 生成 `.style/ADOPTION.md`（只有英文版）：发现了什么、哪些规则有问题，以及需要人来完成的事：spec 的 `x-` 扩展、有了契约测试之后在 `project.json` 里设置每个 API 的 `tests`、对照 linter 配置、接入 CI。如果项目的 `.gitignore` 忽略了 `.claude/settings.json`，它也会指出来，因为这样 hook 只在一台机器上生效；如果没有任何文件匹配 BE-001 和 BE-005 的 handler glob，它也会提示：请在 `project.json` 的 `layers.handlers` 里列出你们的 handler（见 RULES.zh-CN.md 的"Node 库"一节）。没有 spec 文件时，它会按每个服务的框架说明怎么导出：如果 Nest 的 `SwaggerModule` 已经在生成 spec，就指出是哪个文件、哪个路由返回 JSON；否则说明怎么加上（NestJS、Fastify、Express、FastAPI、Gin、Spring Boot）。提交每个 spec，它的路由变化时重新生成；由代码生成的 spec 要在 CI 里检查它和代码一致（见第 13 节）。针对 BE-026，它还会说明每个技术栈的测试怎么输出报告。TypeScript 的报告放在一个目录 `.style/.gates/reports/ts/` 里，每个包一个文件：monorepo 里的包各自运行测试，测试框架也常常不同。它会列出每个有 test script 的包、它的测试框架（Vitest、Jest、Mocha、`node --test`、`bun test`），以及 init 为它加的 `style:test` 脚本（见第 13 节）；测试是普通脚本的，会提示迁移到 `node:test`。
@@ -362,7 +362,7 @@ node <style-template>/tooling/scripts/init.mjs path/to/project --source=<spec>
 
 运行 `.style/node_modules/.bin/style upgrade`（或 `npm run style -- upgrade`）。它会找到最新的版本，即 git 依赖里最高的 `vX.Y.Z` tag，或者 registry 上的最新版本；把 `.style/package.json` 指向它，用 `npm --prefix .style install` 安装（同时更新 lock），然后用新版本的代码执行升级。`style upgrade 1.2.0` 升级到指定版本，`--dry-run` 只显示会升级到哪个版本，`--no-bump` 则用已经安装的版本执行升级（适用于手动改过依赖的情况）。它会保留项目自己的决定：
 
-- 找出之后新增的迁移目录，加进 `project.json`。如果项目已经在锁定迁移（`.style/locks/` 里有锁文件），也会锁定它们；已有的锁文件不动。
+- 找出之后新增的迁移目录，加进 `project.json`。如果项目已经在锁定迁移（`.style/locks/` 里有锁文件），也会锁定它们；已有的锁文件不动。测试路径下的目录不会加进来。旧版 init 已经列进去的会保留（这是项目自己的决定）：UPGRADE.md 会点名，由人从 `migrations` 里删掉它，并删除 `.style/locks/` 下对应的锁文件。
 - 找出之后新增的 API spec，加进 `apis`，`tests` 为空（`"tests": {}`）：在你填上它的契约测试目录之前，只检查 spec 本身。UPGRADE.md 会列出它们。
 - 原地替换 AGENTS.md 里的规则一节，并更新 hook。之后新增的、或者一直没有导入的 `CLAUDE.md` 和 `GEMINI.md`，会补上导入。
 - 重新测量。旧版 init 生成的 warn 级别，一旦对应规则没有问题了就会删掉，规则恢复为 error。处于 error 且有问题的规则会被列出来，并附上调低它们的命令，升级本身从不调低规则。由人设置的级别永远不会被修改。

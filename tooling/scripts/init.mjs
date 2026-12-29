@@ -695,6 +695,10 @@ const NATIVE_CONFIGS = {
   jvm: ["stacks/jvm/build.gradle.kts"],
 };
 
+// A path segment that marks test code: a tsconfig, pyproject or migrations
+// directory under one serves the tests, not the service.
+const TEST_PATH = /(^|\/)(tests?|__tests__|e2e|fixtures|testdata)(\/|$)/;
+
 // What the project has: its stacks and their source directories, its
 // migrations directories, its API spec. Directories are relative to the target.
 function detect(root) {
@@ -726,7 +730,7 @@ function detect(root) {
   const sources = {};
   for (const s of STACK_NAMES) {
     // A test project's own tsconfig or pyproject doesn't make it a source directory.
-    let dirs = files.filter(MARKERS[s]).map(dirOf).filter((d) => !/(^|\/)(tests?|__tests__|e2e|fixtures)(\/|$)/.test(d));
+    let dirs = files.filter(MARKERS[s]).map(dirOf).filter((d) => !TEST_PATH.test(d));
     // A monorepo root with no src/ of its own: its packages are the sources.
     dirs = dirs.filter((d) => !(dirs.some((o) => o !== d && (d === "" || o.startsWith(`${d}/`))) && !existsSync(path.join(root, d, "src"))));
     const srcs = [...new Set(dirs.map(srcOf))].sort();
@@ -739,7 +743,9 @@ function detect(root) {
   // `migrations` or `migration` segment (migrations/, migrations/<database>/ for a
   // service with several databases, TypeORM's migration/), or with Drizzle's
   // meta/_journal.json beside them (drizzle/). Prisma's are
-  // <dir>/<version>_<name>/migration.sql.
+  // <dir>/<version>_<name>/migration.sql. SQL under a test path (test/migrations,
+  // src/test/resources/db/migration, testdata/) sets up tests and isn't applied
+  // history: it is left out, and a project that wants one listed adds it by hand.
   const MIG = /^(V\d+__.+|\d+[_-].+)\.(sql|ts|js|mjs|py)$/;
   // golang-migrate's pairs (0001_init.up.sql) are migrations wherever they are;
   // Alembic's revisions (ab12cd34_init.py) are, under alembic/versions/.
@@ -747,6 +753,7 @@ function detect(root) {
   const ALEMBIC = /^[0-9a-f]{6,}_.+\.py$/;
   const counts = new Map();
   for (const f of files) {
+    if (TEST_PATH.test(path.dirname(f))) continue;
     const parts = f.split("/");
     const name = parts.at(-1);
     let dir = null;
@@ -984,6 +991,8 @@ function consoleText(sections, todo, report) {
 const moves = []; // [from, to] relative to the target: an older layout moving into .style/
 const removals = []; // an older layout's template files, relative to the target
 
+const testMigrations = [];
+
 function planUpgrade() {
   const legacy = !existsSync(inTarget(`${DIR}/project.json`)) && existsSync(inTarget("rules/project.json"));
   if (!legacy && !existsSync(inTarget(`${DIR}/project.json`))) fail(`init --upgrade: ${target} has no ${DIR}/project.json; set it up with init first.`);
@@ -1062,6 +1071,9 @@ function planUpgrade() {
     if (i >= 0) writes.splice(i, 1);
     plan(`${DIR}/project.json`, json({ ...proj, $comment: PROJECT_COMMENT }), true);
   }
+  // An older init listed migrations directories under a test path. Whether one
+  // stays is the project's decision, so upgrade names them and leaves them.
+  testMigrations.push(...[proj.migrations ?? []].flat().filter((d) => TEST_PATH.test(d)));
   if (!legacy && opt("source")) {
     const p = JSON.parse(readFileSync(inTarget(`${DIR}/package.json`), "utf8"));
     p.dependencies[PKG_JSON.name] = SOURCE;
@@ -1127,6 +1139,9 @@ function finishUpgrade() {
     "",
     ...(legacy ? [`- Moved the older layout into ${DIR}/: project.json, levels.json, the locks (${String(moves.filter(([, t]) => t.includes("/locks/")).length)}); removed ${list(removals)}.`] : []),
     `- New migrations directories${locking ? ", locked as a baseline" : " (not locked: the project doesn't lock its migrations yet)"}: ${added.length ? list(added) : "none"}.`,
+    ...(testMigrations.length
+      ? [`- Migrations directories under a test path: ${list(testMigrations)}. Init no longer lists these (they set up tests and aren't applied history), and upgrade leaves a listed one alone. To stop checking one, a person removes it from \`migrations\` in ${DIR}/project.json and deletes its lock (${testMigrations.map((d) => `\`${DIR}/locks/${d}.lock\``).join(", ")}) if it has one.`]
+      : []),
     `- New API specs, added to \`apis\` in ${DIR}/project.json with no tests yet (set each one's \`tests\` once it has contract tests): ${addedSpecs.length ? list(addedSpecs) : "none"}.`,
     `- Back at error (no findings left): ${raised.length ? raised.join(", ") : "none"}.`,
     `- Failing at error: ${failing.length ? `${failing.map(([id, n]) => `${id} (${String(n)})`).join(", ")}. Fix them, or defer some: \`${deferCommand(failing.map(([id]) => id))}\` (all at once: \`${baselineCommand()}\`)` : "none"}.`,
